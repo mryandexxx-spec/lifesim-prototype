@@ -73,12 +73,12 @@ try{
    return {minutes:root.minutes,paused:root.paused,action:actor.action,position:actor.position,model:__LifeSimFurnitureVisualQA()[id],contact:__LifeSimStorageContactQA(id),reach:__LifeSimStorageReachQA(who),rig:__LifeSimStorageBonesQA(who)};
   },{who:c.who,id:seed.id});
   async function stop(fault,selector){
-   await p.evaluate(({selector,target,fault})=>{
-    const listener=e=>{if(!e.target.closest?.(selector))return;document.removeEventListener('click',listener,true);const set=Storage.prototype.setItem;let writes=0;
+   await p.evaluate(({selector,target,key,bound,fault})=>{
+    const listener=e=>{if(!e.target.closest?.(selector))return;document.removeEventListener('click',listener,true);const set=Storage.prototype.setItem;let writes=0;const pair=()=>[localStorage.getItem(key),localStorage.getItem(bound)],before=pair();let after=null;
      Storage.prototype.setItem=function(k,v){if(k!==target)return set.call(this,k,v);writes++;if(fault==='quota')throw new DOMException('test quota','QuotaExceededError');return set.call(this,k,v);};
-     let done=false;const end=()=>{if(!done){done=true;Storage.prototype.setItem=set;}window.removeEventListener('click',end);};window.addEventListener('click',end,{once:true});setTimeout(end,0);window.__furnitureStopWrites=()=>{end();return writes;};
+     let done=false;const end=()=>{if(!done){done=true;after=pair();Storage.prototype.setItem=set;}window.removeEventListener('click',end);};window.addEventListener('click',end,{once:true});setTimeout(end,0);window.__furnitureStopWrites=()=>{end();return {writes,before,after};};
     };document.addEventListener('click',listener,true);
-   },{selector,target:bound,fault});
+   },{selector,target:bound,key,bound,fault});
    p.once('dialog',d=>{assert.equal(d.type(),'confirm');return d.accept();});
    await tap(selector);return p.evaluate(()=>__furnitureStopWrites());
   }
@@ -92,8 +92,9 @@ try{
    const before=await live(),storedBefore=await pair(),profile=meshyFurnitureSpec(c.sku).articulation;
    assert.equal(readStoredPair(...storedBefore).format,'city');assert.equal(storedBefore[0],seed.source);row.nativeFormat='city';row.ingress=c.mode;
    assert.equal(before.paused,true);const a=furnitureSnapshotActor(before,c.who),exit=storageExitElapsed(a.action,seed.id,profile);assert.ok(exit>a.action.elapsed);
-   assert.equal(await stop('quota',selector),1);assert.deepEqual(await live(),before);assert.deepEqual(await pair(),storedBefore);
-   assert.equal(await stop('none',selector),1);const expected=copy(before);furnitureSnapshotActor(expected,c.who).action.elapsed=exit;
+   const quota=await stop('quota',selector);assert.equal(quota.writes,1);assert.deepEqual(await live(),before);assert.deepEqual(quota.after,quota.before,'same-call exact durable refusal, including envelope generation');assert.equal(quota.before[0],seed.source);row.quota={outerBefore:storedBefore,transaction:quota};
+   const accepted=await stop('none',selector);assert.equal(accepted.writes,1);row.accepted=accepted;const expected=copy(before);furnitureSnapshotActor(expected,c.who).action.elapsed=exit;
+   assert.deepEqual(copy(readStoredPair(...accepted.after).root),expected,'exact synchronously committed root');
    assert.deepEqual(await live(),expected,'exact elapsed-only delta, no time/foreign owner/queue/economy changes');assert.deepEqual(copy(await durable()),expected);
    const requested=await frame();row.frames.push(requested);assert.equal(requested.model.modelId,beforeFrame.model.modelId);assert.ok(Math.abs(requested.contact.amount-beforeFrame.contact.amount)<=1e-6,'part continuity at command');
    for(const side of ['R','L'])for(const joint of ['wrist','foot'])assert.ok(Math.hypot(...requested.rig.hands[side][joint].map((v,i)=>v-beforeFrame.rig.hands[side][joint][i]))<=.001,'rig continuity at command');

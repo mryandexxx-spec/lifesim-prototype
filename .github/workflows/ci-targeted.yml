@@ -2898,7 +2898,7 @@ jobs:
           if ! [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$CI_BASE_SHA^{commit}" || ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/furniture-attachments.js src/furniture-placeables.js src/furniture-support-picking.js src/furniture-support-surfaces.js src/furniture-shop.js src/furniture-catalog.js src/furniture-editor.js src/furniture-layout.js src/meshy-furniture-visual.js scripts/stage-coffee-table-s2.py tests/furniture-surfaces-browser.mjs tests/furniture-attachments-browser.mjs tests/furniture-placeables-browser.mjs; then required=true; fi
           echo "required=$required" >> "$GITHUB_OUTPUT"
           owner_required=false
-          if ! [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$CI_BASE_SHA^{commit}" || ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/furniture-editor.js src/furniture-shop.js src/resident-activity-runtime.js src/independent-migration-stage.js src/storage-contact.mjs tests/b3-main-integration.test.js tests/furniture-navigation-owner.test.js tests/furniture-owner-integration-browser.mjs tests/furniture-attachments-browser.mjs tests/furniture-snapshot-actor.mjs tests/furniture-crowd-browser.mjs tests/furniture-crowd-fixture.mjs tests/furniture-crowd-current.test.js tests/fixtures/furniture-crowd-r2.json; then owner_required=true; fi
+          if ! [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$CI_BASE_SHA^{commit}" || ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/furniture-editor.js src/furniture-shop.js src/resident-activity-runtime.js src/independent-migration-stage.js src/storage-contact.mjs tests/b3-main-integration.test.js tests/furniture-navigation-owner.test.js tests/furniture-owner-integration-browser.mjs tests/furniture-attachments-browser.mjs tests/furniture-snapshot-actor.mjs tests/furniture-crowd-browser.mjs tests/furniture-crowd-legacy-browser.mjs tests/furniture-crowd-fixture.mjs tests/furniture-crowd-current.test.js tests/fixtures/furniture-crowd-r2.json; then owner_required=true; fi
           echo "owner_required=$owner_required" >> "$GITHUB_OUTPUT"
       - name: WORLD B2 exact native source differential
         if: ${{ github.event_name == 'pull_request' && (github.head_ref == 'feature/world-02-b2-phases' || github.head_ref == 'feature/world-02-b3-effects') && github.event.pull_request.head.repo.full_name == github.repository }}
@@ -3219,6 +3219,7 @@ jobs:
           if [[ "$FURNITURE_SCOPE" == stop ]]; then
             timeout 240s node tests/furniture-owner-integration-browser.mjs
             timeout 180s node tests/furniture-crowd-browser.mjs
+            timeout 180s node tests/furniture-crowd-legacy-browser.mjs
           else
             BROWSER_ENGINE=webkit timeout 240s node tests/furniture-attachments-browser.mjs
             BROWSER_ENGINE=webkit FURNITURE_CITY_ONLY=1 timeout 180s node tests/furniture-attachments-browser.mjs

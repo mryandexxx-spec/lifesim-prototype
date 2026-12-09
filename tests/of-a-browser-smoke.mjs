@@ -63,8 +63,22 @@ for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
  const ctx=await b.newContext({viewport:{width,height},deviceScaleFactor:1,isMobile:true,hasTouch:true});
  await ctx.addInitScript(({key,tour,seed})=>{if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(seed));localStorage.setItem(tour,'done');},{key:SAVE_KEY,tour:UI_TOUR_STORAGE_KEY,seed});
  const page=await ctx.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('crash',()=>errors.push('crash'));
- const inspect=async()=>{await page.waitForFunction(async ids=>{const {Application}=await import('playcanvas');const root=Application.getApplication()?.root;return root&&Object.entries(ids).every(([sku,id])=>!!root.findByName('F2 purchased / '+id)?.findByName('Meshy furniture '+sku));},ids,{timeout:100000});const result=await page.evaluate(async ids=>{const {Application}=await import('playcanvas');const root=Application.getApplication().root;return Object.entries(ids).map(([sku,id])=>{const node=root.findByName('F2 purchased / '+id);const pivot=node.findByName('Meshy furniture '+sku);const p=pivot.getLocalPosition();return {sku,enabled:pivot.enabled,meshes:pivot.findComponents('render').reduce((n,c)=>n+c.meshInstances.length,0),offset:[p.x,p.y,p.z],nodeY:node.getPosition().y};});},ids);for(const v of result){assert.ok(v.enabled&&v.meshes>0,v.sku);assert.deepEqual(v.offset,[0,0,0]);if(v.sku==='sconce.leaf')assert.ok(v.nodeY>1.5);}assert.equal((await page.evaluate(()=>window.__LifeSimMeshyFurnitureStats())).failures,0);};
- await page.goto('http://127.0.0.1:8765/?furniture=qa',{waitUntil:'domcontentloaded'});await page.locator('#loading').waitFor({state:'hidden',timeout:100000});await inspect();
+ const inspect=async()=>{
+  // One completed native document supplies both readiness and all mesh
+  // observations. City cutover may reload between separate browser calls.
+  const handle=await page.waitForFunction(async ids=>{
+   if(window.__LifeSimWorldReadQA?.status().ready!==true)return false;
+   const {Application}=await import('playcanvas'),root=Application.getApplication()?.root;if(!root)return false;
+   const rows=[];for(const [sku,id] of Object.entries(ids)){
+    const node=root.findByName('F2 purchased / '+id),pivot=node?.findByName('Meshy furniture '+sku);if(!pivot)return false;
+    const p=pivot.getLocalPosition();rows.push({sku,enabled:pivot.enabled,meshes:pivot.findComponents('render').reduce((n,c)=>n+c.meshInstances.length,0),offset:[p.x,p.y,p.z],nodeY:node.getPosition().y});
+   }return rows;
+  },ids,{timeout:100000});
+  const result=await handle.jsonValue();await handle.dispose();
+  for(const v of result){assert.ok(v.enabled&&v.meshes>0,v.sku);assert.deepEqual(v.offset,[0,0,0]);if(v.sku==='sconce.leaf')assert.ok(v.nodeY>1.5);}
+  assert.equal((await page.evaluate(()=>window.__LifeSimMeshyFurnitureStats())).failures,0);
+ };
+ await page.goto('http://127.0.0.1:8765/?furniture=qa&world-read=qa',{waitUntil:'domcontentloaded'});await page.locator('#loading').waitFor({state:'hidden',timeout:100000});await inspect();
  await page.waitForFunction(async ids=>{const {Application}=await import('playcanvas');const root=Application.getApplication().root;const node=sku=>root.findByName('F2 purchased / '+ids[sku]);const mirror=node('mirror.oval')?.findByName('F4E mirror highlight');const bulb=node('floorlamp.arc')?.findByName('F4E lamp bulb');const second=node('sconce.leaf')?.findByName('C3 mounted bulb second');return mirror&&bulb&&second&&Math.abs(mirror.getLocalPosition().z+.068)<.001&&Math.abs(bulb.getLocalScale().x-.12)<.001;},ids,{timeout:20000});
  writeFileSync('artifacts/of-a/'+name+'-'+width+'-world.png',await renderedFrame(page));await page.screenshot({path:'artifacts/of-a/'+name+'-'+width+'-home.png'});
  if(width===390){for(const e of OF_INTERIOR_ENTRIES){const png=await renderedFrame(page,{id:ids[e.sku],bounds:e.boundsBlender});writeFileSync('artifacts/of-a/'+name+'-detail-'+e.sku+'.png',png);console.log(name,'isolated actual game render',e.sku);}}console.log(name,width,'all 20 GLB attachments and mount verified');
