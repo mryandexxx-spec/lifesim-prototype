@@ -6,7 +6,7 @@ import {proposeCharacterCreation} from '../src/character-library.js';
 import {fourResidentFixture} from './world-03-four-fixture.mjs';
 import {createNeighborhoodTopology} from '../src/city/neighborhood-content.js';
 import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
-import {captureCityMigration,prepareCityMigration,commitCityMigration,acquireSaveLease,releaseSaveLease,saveLeaseGeneration,
+import {captureCityMigration,prepareCityMigration,commitCityMigration,prepareCity3InitialMigration,commitCity3InitialMigration,acquireSaveLease,releaseSaveLease,saveLeaseGeneration,
  openCity3StorageSession,captureCity3Recovery,captureRecovery,recordRecoveryExport,exportRecoveryBranch,
  previewCity3RecoveryRestore,commitCity3RecoveryRestore,cancelCity3RecoveryRestore,previewRecoveryRestore,
  previewCity3InitialRecoveryRestore,commitCity3InitialRecoveryRestore} from '../src/city/persistence-session.js';
@@ -24,7 +24,7 @@ import {ownedEffectKey} from '../src/city/effect-address.js';
 import {captureNativeEffectOwner} from '../src/city/native-effect-owner.js';
 import {captureEconomyIntent,projectEconomyIntent,adoptEconomyIntent} from '../src/city/economy-owner.js';
 import {homeMarketListing,proposeHomeDelivery} from '../src/marketplace-home.js';
-import {prepareCity3InitialEnvelope,parseCity3InitialEnvelope,parseCity3Envelope,prepareCity3CurrentEnvelope} from '../src/city/city3-envelope.js';
+import {prepareCity3InitialEnvelope,parseCity3InitialEnvelope,parseCity3Envelope,prepareCity3CurrentEnvelope,prepareCity3DraftResidenceEnvelope} from '../src/city/city3-envelope.js';
 import {enqueueAction} from '../src/action-queue.js';
 
 const copy=x=>JSON.parse(JSON.stringify(x));
@@ -44,7 +44,7 @@ async function fixture(t,root){
  ok(commitCityMigration(proposal,{expectedRuntimeRoot:native.root}));
  const session=openIndependentStorageSession(storage,'source','bound',{...top,lease});
  assert.equal(session.status,'ready',session.reason);
- return {session,storage,original,writes:()=>writes};
+ return {session,storage,original,lease,writes:()=>writes};
 }
 function fresh(){
  const r=loadHousehold(copy(newHousehold('2026-11-21')));setHouseholdAutonomy(r,false);return r;
@@ -678,4 +678,137 @@ test('WORLD-04 B2c.3 actual compact owner and original City2 owner invert togeth
  const again=x.open();assert.equal(again.status,'ready',again.reason);assert.deepEqual(again.state,read.envelope.state);
  assert.equal(openIndependentStorageSession(x.storage,SOURCE_KEY,BOUND_KEY,{...top,lease:x.lease}).status,'locked');
  assert.equal(x.storage.boundWrites(),1);
+});
+
+
+// B2c.4: real existing CAS drafts in the selected original household. No
+// synthetic pre-admitted neighbor, duplicated profile, or new person ID.
+function waitingDraft(root,name){
+ return ok(proposeCharacterCreation(root,{
+  identity:{firstName:name,lastName:'Fixture',lifeStage:'adult'},
+  personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',
+  appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}},loadHousehold));
+}
+async function draftResidenceFixture(t){
+ const first=waitingDraft(fresh(),'Existing'),second=waitingDraft(first.root,'Waiting'),third=waitingDraft(second.root,'StillWaiting');
+ const f=await fixture(t,third.root),r=f.session.root;
+ const owner=captureNativeEffectOwner(r,top);
+ ok(f.session.checkoutEconomy(r,captureEconomyIntent(r,'alex',top.mapping,{type:'home',itemId:'legacy.plant'},owner),top.mapping));
+ assert.ok(enqueueAction(f.session.root.actionQueues,'mira',{type:'object',actionId:'sofa'}));ok(f.session.write());
+ const source=f.storage.getItem('bound');
+ const capture=ok(f.session.captureCity3InitialMigration()).capture;
+ const proposed=ok(prepareCity3InitialMigration(capture)).proposal;
+ ok(commitCity3InitialMigration(proposed,{expectedRuntimeRoot:f.session.root}));
+ const initial=f.storage.getItem('bound'),prior=ok(parseCity3Envelope(initial,top));
+ const options={...top,sourceKey:'source',key:'bound',lease:f.lease};
+ const open=()=>openCity3StorageSession(f.storage,options);
+ const session=open();assert.equal(session.status,'ready',session.reason);
+ return {f,source,initial,prior,session,open,ids:[first.id,second.id,third.id],options};
+}
+test('WORLD-04 B2c.4 actual selected waiting CAS draft admits to empty compact house with exact same-key readback and ID conservation',async t=>{
+ const x=await draftResidenceFixture(t),s=x.session,old=s.state,id=x.ids[0],hid=top.mapping.householdId,profile=old.registry.characterLibrary.profilesById[id];
+ const before=x.f.writes(),cmd={id,lotId:'sage-cottage'},p=ok(s.prepareResidence(old,cmd));
+ assert.equal(p.summary.qualificationOnly,true);assert.equal(p.summary.credits,0);
+ assert.equal(p.summary.id,id);assert.equal(s.state,old);assert.equal(x.f.writes(),before);
+ refused(s.commitResidence(p.preview),'confirmation-required');
+ refused(s.commitEconomy(p.preview),'invalid-city3-command-preview');
+ assert.equal(s.cancelEconomy(p.preview),false);
+ ok(s.commitResidence(p.preview,{confirmed:true}));
+ assert.equal(x.f.writes(),before+1);
+ const bytes=x.f.storage.getItem('bound'),read=ok(parseCity3Envelope(bytes,top));
+ const a=read.layouts[hid],b=read.layouts[p.summary.householdId],expected=copy(x.prior.layouts[hid]);
+ delete expected.shared.characterLibrary.profilesById[id];
+ assert.deepEqual(a,expected);
+ assert.deepEqual(Object.keys(b.people),[id]);
+ assert.deepEqual(b.people[id].identity,profile.identity);assert.deepEqual(b.people[id].actor.personality,profile.personality);
+ assert.deepEqual(b.people[id].visual.appearance,profile.appearance);
+ assert.equal(b.linksByResident[id].dwellingId,p.summary.dwellingId);
+ assert.equal(b.shared.lifeAspirations.byResident[id].definitionId,profile.aspirationId);
+ assert.equal(b.shared.shop.credits,0);assert.equal(b.shared.financialHistory.entries.length,0);
+ assert.equal(b.shared.world.construction.schema,2);assert.equal(b.shared.world.furniture.instances.length,5);
+ assert.deepEqual(b.clock,a.clock);assert.equal(b.autonomyEnabled,false);
+ assert.equal(read.envelope.state.registry.identityHistoryOwner[id],p.summary.householdId);
+ assert.equal(read.envelope.state.registry.nextResidentSerial,old.registry.nextResidentSerial);
+ assert.deepEqual(read.envelope.state.registry.allocators,old.registry.allocators);
+ assert.deepEqual(read.envelope.state.registry.characterLibrary.profilesById[x.ids[1]],old.registry.characterLibrary.profilesById[x.ids[1]]);
+ assert.equal(read.envelope.recovery.bytes,x.source);assert.equal(x.f.storage.getItem('source'),x.f.original);
+ refused(prepareCity3CurrentEnvelope(x.initial,JSON.stringify(read.envelope.state),top),'city3-owner-set-changed');
+ refused(s.commitResidence(p.preview,{confirmed:true}),'invalid-city3-command-preview');
+ assert.equal(s.retire(),true);
+ const next=x.open();assert.equal(next.status,'ready',next.reason);assert.deepEqual(next.state,read.envelope.state);
+ assert.equal(x.f.writes(),before+1);
+});
+test('WORLD-04 B2c.4 second explicit admission preserves first owner and rejects occupied, foreign and stale assignment',async t=>{
+ const x=await draftResidenceFixture(t),s=x.session,old=s.state,[id,second,third]=x.ids;
+ const invalid=cmd=>s.prepareResidence(s.state,cmd);
+ refused(invalid({id:'alex',lotId:'sage-cottage'}),'city3-residence-unassigned-required');
+ refused(invalid({id:'resident_999',lotId:'sage-cottage'}),'city3-residence-unassigned-required');
+ refused(invalid({id,lotId:top.mapping.lotId}),'city3-residence-lot-occupied');
+ refused(invalid({id,lotId:'not-a-lot'}));
+ refused(invalid({id,lotId:'sage-cottage',credits:9999}),'city3-residence-command');
+ refused(s.prepareResidence(copy(old),{id,lotId:'sage-cottage'}),'stale-city3-state');
+ const first=ok(s.prepareResidence(old,{id,lotId:'sage-cottage'}));
+ const stale=ok(s.prepareResidence(old,{id:second,lotId:'birch-court'}));
+ const cancelled=ok(s.prepareResidence(old,{id,lotId:'sun-court'}));
+ assert.equal(s.cancelResidence(cancelled.preview),true);
+ refused(s.commitResidence(cancelled.preview,{confirmed:true}),'invalid-city3-command-preview');
+ refused(s.commitResidence({...first.preview},{confirmed:true}),'invalid-city3-command-preview');
+ ok(s.commitResidence(first.preview,{confirmed:true}));
+ const firstState=s.state,firstBytes=ok(s.exportBound()).text;
+ refused(s.commitResidence(stale.preview,{confirmed:true}),'stale-city3-command-preview');
+ refused(invalid({id:second,lotId:'sage-cottage'}),'city3-residence-lot-occupied');
+ refused(invalid({id,lotId:'sun-court'}),'city3-residence-unassigned-required');
+ const next=ok(s.prepareResidence(s.state,{id:second,lotId:'birch-court'}));
+ ok(s.commitResidence(next.preview,{confirmed:true}));
+ const read=ok(parseCity3Envelope(ok(s.exportBound()).text,top)),prior=ok(parseCity3Envelope(firstBytes,top));
+ assert.deepEqual(read.layouts[first.summary.householdId],prior.layouts[first.summary.householdId]);
+ assert.deepEqual(read.envelope.state.people[id],firstState.people[id]);
+ assert.equal(Object.keys(read.envelope.state.households).length,3);
+ assert.deepEqual(Object.keys(read.envelope.state.registry.characterLibrary.profilesById),[third]);
+ assert.equal(read.envelope.state.registry.nextResidentSerial,old.registry.nextResidentSerial);
+ assert.equal(read.envelope.recovery.bytes,x.source);
+ assert.equal(x.f.storage.getItem('source'),x.f.original);
+});
+test('WORLD-04 B2c.4 explicit first residence refuses already-lived identities without discarding history',async t=>{
+ const four=fourResidentFixture(),created=waitingDraft(four.root,'Waiting'),f=await fixture(t,created.root),s=f.session;
+ ok(s.residence({type:'move-out',id:four.extras[0],confirmed:true}));
+ const prior=f.storage.getItem('bound'),initial=ok(prepareCity3InitialEnvelope(prior,top));
+ refused(prepareCity3DraftResidenceEnvelope(initial.bytes,{id:four.extras[0],lotId:'sage-cottage'},top),'city3-residence-unassigned-required');
+ refused(prepareCity3DraftResidenceEnvelope(initial.bytes,{id:four.extras[1],lotId:'sage-cottage'},top),'city3-residence-unassigned-required');
+ const result=ok(prepareCity3DraftResidenceEnvelope(initial.bytes,{id:created.id,lotId:'sage-cottage'},top));
+ assert.deepEqual(result.parsed.envelope.state.people[four.extras[0]],initial.envelope.state.people[four.extras[0]]);
+ assert.equal(f.storage.getItem('bound'),prior);assert.equal(f.storage.getItem('source'),f.original);
+});
+async function faultResidenceFixture(t){
+ const first=waitingDraft(fresh(),'Existing'),second=waitingDraft(first.root,'Waiting'),f=await fixture(t,second.root);
+ const selected=f.storage.getItem('bound'),initial=ok(prepareCity3InitialEnvelope(selected,top));
+ const storage=memory({source:f.original,bound:initial.bytes}),grant=await acquireSaveLease(lockProvider(),BOUND_KEY);
+ assert.equal(grant.status,'held');const lease=grant.lease;t.after(()=>releaseSaveLease(lease));
+ const options={...top,sourceKey:SOURCE_KEY,key:BOUND_KEY,lease};
+ const open=()=>openCity3StorageSession(storage,options),session=open();
+ assert.equal(session.status,'ready',session.reason);storage.arm();
+ return {storage,options,open,session,initial,selected,original:f.original,id:first.id};
+}
+test('WORLD-04 B2c.4 quota, reentry and ambiguous assignment preserve both exact timelines and explicit recovery',async t=>{
+ const x=await faultResidenceFixture(t),s=x.session,old=s.state,cmd={id:x.id,lotId:'sage-cottage'};
+ const p=ok(s.prepareResidence(old,cmd));
+ x.storage.arm('quota');refused(s.commitResidence(p.preview,{confirmed:true}),'quota');
+ assert.equal(s.state,old);assert.equal(x.storage.pair().bound,x.initial.bytes);assert.equal(s.verify(),true);
+ refused(s.commitResidence(p.preview,{confirmed:true}),'invalid-city3-command-preview');
+ x.storage.arm('after-throw');const again=ok(s.prepareResidence(old,cmd));let nested=null;
+ x.storage.onWrite(()=>{nested=s.prepareResidence(old,cmd);});
+ const failure=s.commitResidence(again.preview,{confirmed:true});refused(failure,'uncertain-write');
+ refused(nested,'city3-session-busy');assert.equal(s.state,old);assert.equal(s.locked,true);
+ assert.equal(x.open().reason,'city3-recovery-required');
+ const attempted=x.storage.pair().bound,parsed=ok(parseCity3Envelope(attempted,top));
+ assert.ok(parsed.envelope.state.people[x.id]);
+ const inspected=ok(captureCity3Recovery(x.storage,{...x.options,witness:failure.witness}));
+ assert.equal(ok(exportRecoveryBranch(inspected.capture,'bound-0')).text,attempted);
+ assert.ok(inspected.summary.branches.some(b=>b.format==='city3-initial'));
+ const receipt=ok(recordRecoveryExport(inspected.capture)).receipt;
+ const preview=ok(previewCity3RecoveryRestore(x.storage,{...x.options,exportReceipt:receipt,branchId:'bound-0'})).preview;
+ refused(commitCity3RecoveryRestore(preview),'export-confirmation-required');
+ ok(commitCity3RecoveryRestore(preview,{savedExportConfirmed:true}));
+ assert.equal(x.storage.pair().source,x.original);assert.equal(x.storage.sourceWrites(),0);
+ const next=x.open();assert.equal(next.status,'ready',next.reason);assert.deepEqual(next.state,parsed.envelope.state);
 });

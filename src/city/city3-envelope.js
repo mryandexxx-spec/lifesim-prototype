@@ -5,7 +5,7 @@
  * Only the separate guarded migration factory may authorize storage writes.
  */
 import {parseCityEnvelope,readCitySourceFence} from './persisted-state.js';
-import {prepareCityOwnerMigration,verifyCityOwnerMigration,restoreCityOwnerState} from './city3-owner-state.js';
+import {prepareCityOwnerMigration,verifyCityOwnerMigration,restoreCityOwnerState,projectCity3DraftResidence} from './city3-owner-state.js';
 import {catalogSnapshot} from './catalog.js';
 import {ownedEffectKey} from './effect-address.js';
 
@@ -200,5 +200,27 @@ export function prepareCity3CurrentEnvelope(previousBytes,candidateStateBytes,to
   same(parsed.layouts,candidate.layouts,'city3-current-native-inverse');
   need(parsed.envelope.recovery.bytes===old.recovery.bytes,'city3-recovery-bytes');
   return Object.freeze({ok:true,changed:true,bytes,parsed});
+ });
+}
+
+/** Explicit qualification-only first admission to an empty compact parcel.
+ * Candidate is derived from the exact selected predecessor and typed command,
+ * never supplied by a caller as arbitrary changed identity/state bytes.
+ */
+export function prepareCity3DraftResidenceEnvelope(previousBytes,command,topology,catalog=topology?.catalog){
+ return guarded(()=>{
+  const previous=readAny(previousBytes,topology,catalog),old=previous.envelope;
+  const built=checked(projectCity3DraftResidence(old.recovery.bytes,JSON.stringify(old.state),topology,command,catalog));
+  globalFloors(old.state,built.state);
+  for(const hid of Object.keys(old.state.households))localFloors(old.state.households[hid],built.state.households[hid]);
+  continuedEffects(old.state,built.state);
+  const envelope={kind:KIND,schema:3,phase:'current',meta:nextMeta(old.meta),binding:old.binding,
+   sourceFence:old.sourceFence,recovery:old.recovery,currentCatalog:trustedCatalog(catalog),state:built.state};
+  const bytes=JSON.stringify(envelope);
+  need(bytes.length<=LIMIT,'city3-envelope-size');
+  const parsed=readCurrent(decode(bytes),topology,catalog);
+  same(parsed.layouts,built.layouts,'city3-residence-native-inverse');
+  need(parsed.envelope.recovery.bytes===old.recovery.bytes,'city3-recovery-bytes');
+  return Object.freeze({ok:true,changed:true,bytes,parsed,summary:built.summary});
  });
 }

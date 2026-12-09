@@ -19,7 +19,7 @@ import {activeResidentActor} from './resident-registry.js';
 import {socialCommandBlockedByWork} from './career-work.js';
 import {captureLocalCommandOwner,localSpecialStopKind,localSpecialStopTarget,applyLocalSpecialStop} from './city/command-owner.js';
 import {restoreIndependentOrdinarySocial,restoreIndependentSavedSocial} from './resident-social-runtime.js';
-import {restorePhoneCalls,phoneContactStatus} from './phone-calls.js';
+import {newPhoneCalls,restorePhoneCalls,phoneContactStatus} from './phone-calls.js';
 import {residentHistoryIds,archivedResidentIds,deletedResidentIds} from './resident-history-ids.js';
 import {createPopulationDirectory} from './population-directory.js';
 import {restoreCharacterLibrary,restoreDeletedCharacters,allocateIndependentProfile,normalizeLibrarySchema} from './character-library.js';
@@ -28,7 +28,7 @@ import {restoreRecipe,migrateLegacy,SCHEMA as APPEARANCE_SCHEMA} from './appeara
 import {restoreProfile} from './trait-catalog.js';
 import {restoreMind,restorePoolFirstSwimAt,createMind,refreshMind} from './psychology.js';
 import {newGame} from './simulation.js';
-import {registerPerson,setLifeStage,MAX_PEOPLE,MAX_PAIRS} from './social-graph.js';
+import {newSocialGraph,registerPerson,setLifeStage,MAX_PEOPLE,MAX_PAIRS} from './social-graph.js';
 import {restorePoolRecall} from './life-memory.js';
 import {restoreHobbyHabits} from './hobby-habits.js';
 import {restoreSkillProgress} from './skills-engine.js';
@@ -41,29 +41,30 @@ import {restoreEventRecords} from './calendar-events.js';
 import {holidayDefinitions,restoreWeekendDays} from './calendar-holidays.js';
 import {restoreReminderReceipts} from './calendar-reminders.js';
 import {restoreConstructionWorld} from './construction.js';
-import {createProspectiveResidentialGeometry,restoreCompactResidentialWorld} from './city/native-lot.js';
+import {createProspectiveResidentialGeometry,createCompactResidentialWorld,restoreCompactResidentialWorld,compactNativeLotView} from './city/native-lot.js';
 import {createNeighborhoodTopology} from './city/neighborhood-content.js';
 import {restoreFurnitureWorld} from './furniture-catalog.js';
 import {migrateWindowMounts} from './window-mount.js';
 import {restoreOutdoorsWorld} from './lot-surface.js';
-import {restoreKitchen} from './kitchen.js';
-import {restoreFurnitureShop} from './furniture-shop.js';
-import {restoreFinancialHistory} from './finance-ledger.js';
-import {restoreHomeMarket} from './marketplace-home.js';
+import {newKitchen,restoreKitchen} from './kitchen.js';
+import {newFurnitureShop,restoreFurnitureShop} from './furniture-shop.js';
+import {newFinancialHistory,restoreFinancialHistory} from './finance-ledger.js';
+import {newHomeMarket,restoreHomeMarket} from './marketplace-home.js';
 import {restoreGardenRewards} from './gardening.js';
 import {restoreGardenRoutineForHousehold,restoreGardenRoutine} from './garden-autonomy.js';
 import {restoreGardenMilestones} from './garden-psychology.js';
 import {restorePoolRoutineForHousehold,restorePoolAutoRoutine} from './pool-autonomy.js';
-import {restoreHouseholdBills} from './household-bills.js';
-import {restoreNotificationHistory} from './notification-history.js';
+import {newHouseholdBills,restoreHouseholdBills} from './household-bills.js';
+import {newNotificationHistory,restoreNotificationHistory} from './notification-history.js';
 import {restoreSportsWorld} from './sports-league.js';
-import {restoreSportsSharedWatch} from './sports-shared-watch.js';
+import {newSportsSharedWatch,restoreSportsSharedWatch} from './sports-shared-watch.js';
 import {restoreInventory} from './gifts-leisure.js';
 import {restoreArtMarket,newArtMarket,projectArtCancellation} from './art-market.js';
 import {restoreSocialGraph} from './social-graph.js';
 import {loadRelationship} from './relationships.js';
 import {setHistoryOnlyPeople,validateRetiredRomance,retireRomanceForDeletion} from './romance.js';
-import {assertRecruitmentArchiveOwnership} from './career-recruitment.js';
+import {newRecruitmentSystem,assertRecruitmentArchiveOwnership} from './career-recruitment.js';
+import {newCareerSystem} from './career-state.js';
 import {restoreLifeAspirations,chooseAspiration} from './life-aspirations.js';
 import {restoreLifeBiography} from './life-biography.js';
 import {restoreLifeStories} from './life-stories.js';
@@ -822,6 +823,68 @@ function initializeNewOwner(layout,id,profile,point,familyId){
   assert(blank&&!own(s.artMarket.byResident,id),'checkpoint-new-art');
   s.artMarket.byResident[id]=blank.byResident[id];
  }
+}
+/** Inactive WORLD-04 first residence initializer. No ID allocation, existing
+ * resident transport, V1/demo actor scaffolding, or storage authority. Only
+ * the ordinary native first-admission constructor may initialize this draft.
+ * The economic seed is a deliberately bounded qualification policy, not the
+ * production neighbor provisioning decision.
+ */
+export function prepareCompactDraftResidenceLayout({topology,address,profile,clock,nextResidentSerial,globals,allocators}={}){
+ try{
+  assert(exact(profile,['id','identity','personality','aspirationId','appearance'])&&
+   typeof profile.id==='string'&&/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(profile.id),'checkpoint-compact-draft-required');
+  const id=profile.id,at=clock?.minutes;
+  const library=normalizeLibrarySchema({schema:1,nextResidentSerial,profilesById:{[id]:copy(profile)}});
+  nativeEqual(library,restoreCharacterLibrary(library,{nextResidentSerial,residentsById:{}}),'compact-draft');
+  assert(qualifiedRuntimeAppearance(profile.appearance),'checkpoint-compact-appearance');
+  assert(exact(address,['householdId','dwellingId','lotId'])&&Number.isFinite(at)&&
+   exact(globals,Object.hasOwn(globals??{},'artMarket')?['calendar','sportsWorld','artMarket']:['calendar','sportsWorld']),
+   'checkpoint-compact-provision');
+  const g=createProspectiveResidentialGeometry(topology,address.lotId);
+  assert(g.ok,'checkpoint-compact-context');
+  const world=createCompactResidentialWorld(g.geometry);
+  assert(world.ok,'checkpoint-compact-world');
+  const point=compactNativeLotView(g.geometry,world.world).sites.find(s=>s.id==='interior').point;
+  // Empty fresh owner maps, not removal of any existing player or demo
+  // resident from an old save. Legacy career constructor defaults are not
+  // the admitted owner scope; initializeNewOwner fills the actual maps.
+  const career=newCareerSystem();
+  for(const key of ['byResident','incidentHistory','endedContracts','portableLeave'])career[key]={};
+  career.professionalGoals.byResident={};
+  career.nextEmploymentId=allocators.nextEmploymentId;
+  const recruitment=newRecruitmentSystem([]);
+  recruitment.nextApplicationId=allocators.nextApplicationId;
+  const kitchen=newKitchen();kitchen.lastPantryDay=Math.floor(at/1440);
+  const shared={
+   calendar:{...copy(globals.calendar),...restoreEventRecords(null),reminderReceipts:restoreReminderReceipts(null)},
+   careerSystem:career,recruitmentSystem:recruitment,socialGraph:newSocialGraph([]),inventory:{},
+   actionQueues:newActionQueues([]),world:copy(world.world),shop:{...newFurnitureShop(),credits:0},
+   financialHistory:newFinancialHistory(),homeMarket:newHomeMarket(),kitchen,
+   gardenRewards:restoreGardenRewards(null),gardenRoutine:restoreGardenRoutine(null,at,[]),
+   gardenMilestones:restoreGardenMilestones(null,at,[id]),poolAutoRoutine:restorePoolAutoRoutine(null,at,[]),
+   householdBills:newHouseholdBills(at),socialAction:null,additionalSocial:null,
+   phoneCalls:newPhoneCalls(),notificationHistory:newNotificationHistory(),
+   sportsWorld:copy(globals.sportsWorld),sportsSharedWatch:newSportsSharedWatch(),
+   ...(own(globals,'artMarket')?{artMarket:{...copy(globals.artMarket),byResident:{}}}:{})
+  };
+  const layout={kind:'detached-household-candidate',schema:1,clock:copy(clock),autonomyEnabled:false,
+   selectedId:id,activeDwellingId:address.dwellingId,nextResidentSerial,linksByResident:{},kinship:[],
+   people:{},shared,runtimeClockByResident:{}};
+  const familyId='family-'+address.dwellingId;
+  initializeNewOwner(layout,id,profile,point,familyId);
+  const root=createIndependentSoloHousehold(layout);
+  root.world=world.world;
+  enableIndependentIntegratedRuntime(root,{autonomy:false});
+  assert(chooseAspiration(root,id,profile.aspirationId),'checkpoint-compact-aspiration');
+  restoreRecurringTasks(root,undefined);
+  const saved=snapshotIndependentHousehold(root),bytes=JSON.stringify({kind:CHECKPOINT_KIND,schema:1,layout:saved});
+  const verified=validateCompactOwnerCheckpointBytes(bytes,{topology,address});
+  if(!verified.ok)return verified;
+  assert(verified.identities.length===1&&verified.identities[0].id===id&&verified.identities[0].status==='resident',
+   'checkpoint-compact-admission-result');
+  return Object.freeze({ok:true,bytes,layout:verified.layout,identities:verified.identities});
+ }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-compact-admission-unqualified');}
 }
 /** Readmit a genuine v2/v3 dormant transport without re-creating its life.
  * Transfer the canonical archive owner map and repartition existing kinship;

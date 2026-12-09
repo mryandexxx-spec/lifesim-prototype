@@ -10,6 +10,8 @@ import {catalogSnapshot} from './catalog.js';
 import {createPopulationDirectory} from '../population-directory.js';
 import {indexPopulationIdentities} from '../population-directory.js';
 import {MAX_PEOPLE,MAX_PAIRS} from '../social-graph.js';
+import {prepareCompactDraftResidenceLayout} from '../independent-migration-stage.js';
+import {normalizeLibrarySchema} from '../character-library.js';
 
 const own=(o,k)=>Object.hasOwn(o,k);
 const record=o=>o!==null&&typeof o==='object'&&!Array.isArray(o)&&Object.getPrototypeOf(o)===Object.prototype;
@@ -294,5 +296,57 @@ export function projectCityOwnerLayouts(sourceBytes,previousStateBytes,layouts,t
   const state=assemble(slices,parsed,catalog),validated=checkState(state,parsed,catalog,topology);
   for(const hid of ids)same(validated.layouts[hid],layouts[hid],'city3-projected-native-inverse');
   return Object.freeze({ok:true,state:validated.state,bytes:JSON.stringify(validated.state),layouts:validated.layouts});
+ });
+}
+
+/** Separate exact lifecycle transition; never used to bypass fixed-owner
+ * continuation. Read the actual selected current draft and preserve all
+ * existing native owner layouts apart from removal of that one profile.
+ * New residence provisioning remains qualification-only and inactive.
+ */
+export function projectCity3DraftResidence(sourceBytes,previousStateBytes,topology,command,catalog=topology?.catalog){
+ return guarded(()=>{
+  need(exact(command,['id','lotId'])&&typeof command.id==='string'&&typeof command.lotId==='string','city3-residence-command');
+  need(catalog===topology.catalog,'city3-residence-catalog-pending');
+  const parsed=selected(sourceBytes,topology),previous=checkState(decode(previousStateBytes),parsed,catalog,topology);
+  const old=previous.state,R=old.registry,origin=old.control.householdId,{id,lotId}=command;
+  need(!own(old.lots,lotId)&&lotId!==topology.mapping.lotId,'city3-residence-lot-occupied');
+  const profile=R.characterLibrary?.profilesById?.[id];
+  need(profile&&R.identityHistoryOwner[id]===origin&&!own(profile,'lifeArchive')&&!own(old.people,id)&&
+   !own(R.deletedCharacters?.byId??{},id)&&!own(R.referenceOwner,id),'city3-residence-unassigned-required');
+  need(!old.systems.socialGraph.persons.includes(id)&&
+   ![...R.kinship,...(R.dormantKinship?.edges??[])].some(e=>e.fromId===id||e.toId===id),
+   'city3-residence-history-pending');
+  const address={householdId:'residence-'+lotId,dwellingId:'home-'+lotId,lotId};
+  need(!own(old.households,address.householdId)&&!own(old.dwellings,address.dwellingId),'city3-residence-address-collision');
+  const layout=copy(previous.layouts[origin]),lib=layout.shared.characterLibrary;
+  same(lib.profilesById[id],profile,'city3-residence-source-profile');
+  delete lib.profilesById[id];normalizeLibrarySchema(lib);
+  const globals=pick(old.systems,['calendar','sportsWorld',...(own(old.systems,'artMarket')?['artMarket']:[])]);
+  const built=ok(prepareCompactDraftResidenceLayout({topology,address,profile,clock:old.clock,
+   nextResidentSerial:R.nextResidentSerial,globals,allocators:R.allocators}));
+  const made=ok(partitionNativeCheckpoint(layout,parsed.binding,parsed.intake));
+  const slices=[originSlice(parsed,made.state)];
+  for(const hid of sorted(Object.keys(old.households))){
+   if(hid===origin)continue;
+   const existing=addressOf(old,hid);
+   slices.push({address:existing,...ok(restoreDetachedOwnerSlice(lower(old,hid),catalog,existing,topology))});
+  }
+  slices.push({address,...ok(partitionDetachedOwnerSlice(built.bytes,catalog,address,topology))});
+  const checked=checkState(assemble(slices,parsed,catalog),parsed,catalog,topology);
+  for(const hid of Object.keys(old.households))same(checked.layouts[hid],hid===origin?layout:previous.layouts[hid],'city3-residence-existing-owner-changed');
+  same(checked.layouts[address.householdId],built.layout,'city3-residence-new-owner-inverse');
+  const next=checked.state;
+  same(next.clock,old.clock,'city3-residence-clock');
+  same(next.control,old.control,'city3-residence-control');
+  same(next.registry.identityHistoryOwner,{...R.identityHistoryOwner,[id]:address.householdId},'city3-residence-identity-conservation');
+  same(next.registry.referenceOwner,R.referenceOwner,'city3-residence-reference-conservation');
+  same(next.registry.nextResidentSerial,R.nextResidentSerial,'city3-residence-id-allocation');
+  same(next.registry.allocators,R.allocators,'city3-residence-allocator');
+  same(next.people[id].identity,profile.identity,'city3-residence-identity');
+  same(next.people[id].actor.personality,profile.personality,'city3-residence-personality');
+  need(!own(next.registry.characterLibrary?.profilesById??{},id),'city3-residence-duplicate-profile');
+  return Object.freeze({ok:true,state:next,bytes:JSON.stringify(next),layouts:checked.layouts,
+   summary:freeze({id,...address,qualificationOnly:true,credits:0})});
  });
 }
