@@ -465,8 +465,9 @@ INSTALL=r'''async ({who,fixtureId,profile})=>{
     segmentTriangle(v(1.5,1,1.5),v(1.5,-1,1.5),...control)||
     segmentTriangle(v(.25,1,.25),v(.25,0,.25),...control)||
     segmentTriangle(v(.1,0,.1),v(.2,0,.2),...control))throw Error('Surface crossing positive/negative controls');
+ const {furnitureSnapshotActor}=await import('/qa/furniture-snapshot-actor.mjs');
  window.__CopperCookProbe=()=>{
-  const root=__A5World.snapshot(),actor=who==='alex'||who==='mira'?__LifeSimGardenSessionQA().actors[who]:root.population.residentsById[who].actor;
+  const root=__A5World.snapshot(),actor=furnitureSnapshotActor(root,who);
   const fixture=app.root.findByName('F2 purchased / '+fixtureId),model=fixture?.findByName('Meshy furniture '+profile.sku);
   const nativeModel=who==='alex'||who==='mira'?app.root.findByName(who==='alex'?'Meshy Alex visual':'Meshy Mira visual')?.children?.[0]:null;
   const nativeLayer=nativeModel?.anim?.baseLayer;

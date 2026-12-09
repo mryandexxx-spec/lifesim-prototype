@@ -84,7 +84,8 @@ PROBE="""async ({who,fixture})=>{
   const timer=setTimeout(()=>{app.off('frameend',done);reject(Error('frameend timeout'));},2500);app.once('frameend',done);});
  const root=__A5World.snapshot(),native=who==='alex'||who==='mira';
  const {lotActorHeight}=await import('/src/lot-surface.js');
- const actor=native?__LifeSimGardenSessionQA().actors[who]:root.population.residentsById[who].actor;
+ const {furnitureSnapshotActor}=await import('/qa/furniture-snapshot-actor.mjs');
+ const actor=furnitureSnapshotActor(root,who);
  const item=app.root.findByName('F2 purchased / '+fixture);
  if(!item)throw Error('Missing fixture');
  const inv=new pc.Mat4().copy(item.getWorldTransform()).invert(),xyz=p=>[p.x,p.y,p.z];

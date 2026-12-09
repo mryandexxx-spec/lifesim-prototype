@@ -68,6 +68,9 @@ def qa(site):
     for name in ['assets','a5-preview']:
         if not (ROOT/name).is_dir(): raise RuntimeError('Missing staged '+name)
         (site/name).symlink_to(ROOT/name,target_is_directory=True)
+    # Test-only typed snapshot reader; never part of the production Pages tree.
+    (site/'qa').mkdir(exist_ok=True)
+    shutil.copyfile(ROOT/'tests/furniture-snapshot-actor.mjs',site/'qa/furniture-snapshot-actor.mjs')
     # Same immutable public package for real browser QA.
     subprocess.run([sys.executable,str(ROOT/'scripts/stage-hunter-art.py'),str(site/'assets/hunter-art-v1')],check=True)
     verify(site)

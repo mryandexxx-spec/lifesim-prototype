@@ -585,8 +585,9 @@ async def main():
         }return y;};
         const visible=n=>{for(let p=n;p;p=p.parent)if(!p.enabled)return false;return true;};
         const xyz=p=>[p.x,p.y,p.z];
+        const {furnitureSnapshotActor}=await import('/qa/furniture-snapshot-actor.mjs');
         window.__CopperStoveQA=(actorId)=>{
-          const a=__A5World.snapshot().population.residentsById[actorId].actor.action;
+          const a=furnitureSnapshotActor(__A5World.snapshot(),actorId).action;
           if(a?.id!=='cook'||a.cookStage!=='cooking'||a.phase!=='using')return {stage:a?.cookStage??null};
           const props=[];function scan(n){if(n.name==='CAS kitchen cook'&&visible(n))props.push(n);for(const c of n.children||[])scan(c);}scan(app.root);
           if(props.length!==1)throw Error('Expected one visible cooking tool '+props.length);
@@ -942,7 +943,7 @@ async def main():
      assert max(abs(a-b) for a,b in zip(first['pose'],second['pose']))<.0001,'final pause '+name
      if kind=='paint':
       assert first['special']['propVisible'],first
-      target=await page.evaluate("(id)=>__A5World.snapshot().population.residentsById[id].actor.action.targetInstanceId",m['dancer'])
+      target=await page.evaluate("async id=>(await import('/qa/furniture-snapshot-actor.mjs')).furnitureSnapshotActor(__A5World.snapshot(),id).action.targetInstanceId",m['dancer'])
       await page.wait_for_function("(id)=>{const s=window.__LifeSimFurnitureVisualQA?.()[id];return s?.phase==='ready'&&s.modelMeshes>0&&!s.fallbackEnabled&&s.overlays.some(o=>o.role==='paint-canvas'&&o.visible)}",arg=target,timeout=30000)
       print('FURNITURE_ACTIVE_PAINT',json.dumps(await page.evaluate("(id)=>__LifeSimFurnitureVisualQA()[id]",target)),flush=True)
      await page.screenshot(path=str(out/('world-motion-final-'+name+'.png')))
