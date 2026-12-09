@@ -5,7 +5,7 @@
  * Only the separate guarded migration factory may authorize storage writes.
  */
 import {parseCityEnvelope,readCitySourceFence} from './persisted-state.js';
-import {prepareCityOwnerMigration,verifyCityOwnerMigration,restoreCityOwnerState,projectCity3DraftResidence,projectCity3CompactCareStep} from './city3-owner-state.js';
+import {prepareCityOwnerMigration,verifyCityOwnerMigration,restoreCityOwnerState,projectCity3DraftResidence,projectCity3CompactCareStep,beginCity3CompactCareSequence,CITY3_CARE_BATCH_STEPS} from './city3-owner-state.js';
 import {catalogSnapshot} from './catalog.js';
 import {ownedEffectKey} from './effect-address.js';
 
@@ -189,6 +189,15 @@ export function prepareCity3CurrentEnvelope(previousBytes,candidateStateBytes,to
  return guarded(()=>{
   const previous=readAny(previousBytes,topology,catalog),old=previous.envelope;
   const candidate=checked(restoreCityOwnerState(old.recovery.bytes,candidateStateBytes,topology,catalog));
+  return encodeCheckedCurrentContinuation(previousBytes,previous,candidate,topology,catalog);
+ });
+}
+
+// Private seam: only fully checked inputs from this module's ingress or
+// the finite checked owner sequence. The encoded result always goes through
+// the complete cold inverse; no caller can supply a prevalidated flag.
+function encodeCheckedCurrentContinuation(previousBytes,previous,candidate,topology,catalog){
+  const old=previous.envelope;
   fixedContinuation(old.state,candidate.state);
   if(equal(old.state,candidate.state))
    return Object.freeze({ok:true,changed:false,bytes:previousBytes,parsed:previous});
@@ -200,7 +209,6 @@ export function prepareCity3CurrentEnvelope(previousBytes,candidateStateBytes,to
   same(parsed.layouts,candidate.layouts,'city3-current-native-inverse');
   need(parsed.envelope.recovery.bytes===old.recovery.bytes,'city3-recovery-bytes');
   return Object.freeze({ok:true,changed:true,bytes,parsed});
- });
 }
 
 /** Explicit qualification-only first admission to an empty compact parcel.
@@ -250,22 +258,23 @@ export function prepareCity3CompactCareStep(previousBytes,topology,catalog=topol
  * intermediate step discards the entire detached proposal. No timer, caller
  * duration, or new write authority. One generation denotes one transaction.
  */
-export const CITY3_CARE_BATCH_STEPS=3;
+export {CITY3_CARE_BATCH_STEPS};
 export function prepareCity3CompactCareBatch(previousBytes,topology,catalog=topology?.catalog){
  return guarded(()=>{
   const previous=readAny(previousBytes,topology,catalog),old=previous.envelope;
   if(old.state.clock.paused)return Object.freeze({ok:true,changed:false,bytes:previousBytes,parsed:previous,
    summary:Object.freeze({qualificationOnly:true,steps:0})});
+  const sequence=checked(beginCity3CompactCareSequence(old.recovery.bytes,JSON.stringify(old.state),topology,catalog));
   let state=old.state,built=null;
   const counts={};
   for(let i=0;i<CITY3_CARE_BATCH_STEPS;i++){
-   built=checked(projectCity3CompactCareStep(old.recovery.bytes,JSON.stringify(state),topology,catalog));
+   built=checked(sequence.next());
    fixedContinuation(state,built.state);
    need(built.summary.steps===1&&built.state.clock.minutes===state.clock.minutes+.3,'city3-care-batch-step');
    for(const [hid,count] of Object.entries(built.summary.eventCounts))counts[hid]=(counts[hid]??0)+count;
    state=built.state;
   }
-  const next=checked(prepareCity3CurrentEnvelope(previousBytes,built.bytes,topology,catalog));
+  const next=encodeCheckedCurrentContinuation(previousBytes,previous,built,topology,catalog);
   need(next.changed,'city3-care-batch-unchanged');
   same(next.parsed.layouts,built.layouts,'city3-care-batch-native-inverse');
   need(next.parsed.envelope.recovery.bytes===old.recovery.bytes,'city3-recovery-bytes');

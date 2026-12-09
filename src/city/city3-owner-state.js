@@ -339,27 +339,37 @@ export function verifyCityOwnerMigration(sourceBytes,candidateBytes,topology){
 export function projectCityOwnerLayouts(sourceBytes,previousStateBytes,layouts,topology,catalog=topology?.catalog){
  return guarded(()=>{
   const parsed=selected(sourceBytes,topology),previous=checkState(decode(previousStateBytes),parsed,catalog,topology);
-  const old=previous.state,ids=sorted(Object.keys(old.households));
-  need(exact(layouts,ids),'city3-layout-owner-set');
-  const slices=[];
-  for(const hid of ids){
-   const address=addressOf(old,hid),layout=layouts[hid];
-   jsonTree(layout);
-   let slice;
-   if(hid===old.control.householdId){
-    const made=ok(partitionNativeCheckpoint(layout,parsed.binding,parsed.intake));
-    slice=originSlice(parsed,made.state);
-   }else{
-    const bytes=JSON.stringify({kind:'mob-independent-checkpoint',schema:layout.schema,layout});
-    slice={address,...ok(partitionDetachedOwnerSlice(bytes,catalog,address,topology))};
-   }
-   same(slice.layout,layout,'city3-projected-native-inverse');
-   slices.push(slice);
-  }
-  const state=assemble(slices,parsed,catalog),validated=checkState(state,parsed,catalog,topology);
-  for(const hid of ids)same(validated.layouts[hid],layouts[hid],'city3-projected-native-inverse');
+  const validated=projectCheckedOwnerLayouts(parsed,previous,layouts,topology,catalog);
   return Object.freeze({ok:true,state:validated.state,bytes:JSON.stringify(validated.state),layouts:validated.layouts});
  });
+}
+
+/** Only called with the exact checked predecessor from this module's
+ * current detached computation; caller-supplied layouts still get the
+ * entire new-state partition/native inverse and bounds checks. */
+function projectCheckedOwnerLayouts(parsed,previous,layouts,topology,catalog){
+ const trusted=checkedOwnerStates.get(previous);
+ need(trusted?.topology===topology&&trusted.catalog===catalog,'city3-checked-predecessor');
+ const old=previous.state,ids=sorted(Object.keys(old.households));
+ need(exact(layouts,ids),'city3-layout-owner-set');
+ const slices=[];
+ for(const hid of ids){
+  const address=addressOf(old,hid),layout=layouts[hid];
+  jsonTree(layout);
+  let slice;
+  if(hid===old.control.householdId){
+   const made=ok(partitionNativeCheckpoint(layout,parsed.binding,parsed.intake));
+   slice=originSlice(parsed,made.state);
+  }else{
+   const bytes=JSON.stringify({kind:'mob-independent-checkpoint',schema:layout.schema,layout});
+   slice={address,...ok(partitionDetachedOwnerSlice(bytes,catalog,address,topology))};
+  }
+  same(slice.layout,layout,'city3-projected-native-inverse');
+  slices.push(slice);
+ }
+ const state=assemble(slices,parsed,catalog),validated=checkState(state,parsed,catalog,topology);
+ for(const hid of ids)same(validated.layouts[hid],layouts[hid],'city3-projected-native-inverse');
+ return validated;
 }
 
 /** Separate exact lifecycle transition; never used to bypass fixed-owner
@@ -493,46 +503,87 @@ export function projectCity3CompactCareStep(sourceBytes,previousStateBytes,topol
  return guarded(()=>{
   need(catalog===topology?.catalog,'city3-care-step-catalog');
   const parsed=selected(sourceBytes,topology),previous=checkState(decode(previousStateBytes),parsed,catalog,topology);
-  const old=previous.state,ids=sorted(Object.keys(old.households)),hid=old.control.householdId;
-  const before=old.clock.minutes,after=before+.3;
-  need(!old.clock.paused&&ids.length>=2&&ids.length<=4&&
-   Math.floor(before/1440)===Math.floor(after/1440),'city3-care-step-scope');
-  const layout=previous.layouts[hid],s=layout.shared;
-  const active=Object.keys(layout.people).filter(id=>layout.linksByResident[id]?.dwellingId===layout.activeDwellingId);
-  const care=id=>['sofa','shower','toilet'].includes(id);
-  need(layout.schema===2&&!layout.autonomyEnabled&&!s.socialAction&&!s.additionalSocial&&
-   !s.phoneCalls?.active&&!s.sportsSharedWatch?.active&&!s.familyPlans?.mealTracks?.length&&
-   !Object.keys(s.travelGroups?.byId??{}).length&&
-   active.every(id=>{
-    const a=layout.people[id].actor;
-    return a.place?.kind==='lot'&&a.place.lotId===topology.mapping.lotId&&
-     !a.activitySession&&(!a.action||!a.action.automatic&&care(a.action.id))&&
-     s.careerSystem?.byResident?.[id]===null&&!s.recruitmentSystem?.byResident?.[id];
-   })&&Object.values(s.actionQueues.byResident).every(rows=>rows.every(q=>q.type==='object'&&care(q.actionId)))&&
-   Object.values(s.actionQueues.blockedByResident).every(rows=>!rows.length),'city3-care-step-controlled-scope');
-  const access=ok(deriveCity3ControlledAccess(old,layout,topology));
-  const native=ok(restoreIndependentCheckpointBytes(JSON.stringify({kind:'mob-independent-checkpoint',schema:layout.schema,layout}),{spatial:access.spatial}));
-  const root=native.root,owner=captureNativeEffectOwner(root,topology);
-  same(snapshotIndependentHousehold(root),layout,'city3-care-step-controlled-inverse');
-  const events=advanceHouseholdRuntime(root,.3,null,owner);
-  const controlled=snapshotIndependentHousehold(root);
-  same(controlled.clock,{...old.clock,minutes:after},'city3-care-step-clock');
-  for(const key of ['calendar','socialGraph','artMarket'])
-   same(controlled.shared[key],s[key],'city3-care-step-global-domain');
-  const layouts={[hid]:controlled},counts={[hid]:events?.length??0};
-  for(const id of ids){
-   if(id===hid)continue;
-   const address=addressOf(old,id),local=previous.layouts[id];
-   const stepped=advanceCompactCareOwnerAtCityClock(JSON.stringify({kind:'mob-independent-checkpoint',schema:local.schema,layout:local}),
-    {topology,address,after,sportsWorld:controlled.shared.sportsWorld});
-   need(stepped.ok,'city3-care-step-'+(stepped.reason??'neighbor-unqualified'));
-   same(stepped.layout.clock,controlled.clock,'city3-care-step-clock');
-   layouts[id]=stepped.layout;counts[id]=stepped.eventCount;
-  }
-  const made=ok(projectCityOwnerLayouts(sourceBytes,previousStateBytes,layouts,topology,catalog));
-  same(made.layouts,layouts,'city3-care-step-inverse');
-  same(made.state.clock,controlled.clock,'city3-care-step-clock');
-  return Object.freeze({ok:true,state:made.state,bytes:made.bytes,layouts:made.layouts,
-   summary:freeze({qualificationOnly:true,steps:1,owners:ids.length,minutes:.3,eventCounts:counts})});
+  // Preserve the qualified strict one-step path as an independent
+  // composition reference for the optimized fixed-length sequence.
+  const {made,summary}=advanceCheckedCareStep(previous,topology,layouts=>
+   ok(projectCityOwnerLayouts(sourceBytes,previousStateBytes,layouts,topology,catalog)));
+  return Object.freeze({ok:true,state:made.state,bytes:made.bytes,layouts:made.layouts,summary});
+ });
+}
+
+function advanceCheckedCareStep(previous,topology,projectLayouts){
+ const old=previous.state,ids=sorted(Object.keys(old.households)),hid=old.control.householdId;
+ const before=old.clock.minutes,after=before+.3;
+ need(!old.clock.paused&&ids.length>=2&&ids.length<=4&&
+  Math.floor(before/1440)===Math.floor(after/1440),'city3-care-step-scope');
+ const layout=previous.layouts[hid],s=layout.shared;
+ const active=Object.keys(layout.people).filter(id=>layout.linksByResident[id]?.dwellingId===layout.activeDwellingId);
+ const care=id=>['sofa','shower','toilet'].includes(id);
+ need(layout.schema===2&&!layout.autonomyEnabled&&!s.socialAction&&!s.additionalSocial&&
+  !s.phoneCalls?.active&&!s.sportsSharedWatch?.active&&!s.familyPlans?.mealTracks?.length&&
+  !Object.keys(s.travelGroups?.byId??{}).length&&
+  active.every(id=>{
+   const a=layout.people[id].actor;
+   return a.place?.kind==='lot'&&a.place.lotId===topology.mapping.lotId&&
+    !a.activitySession&&(!a.action||!a.action.automatic&&care(a.action.id))&&
+    s.careerSystem?.byResident?.[id]===null&&!s.recruitmentSystem?.byResident?.[id];
+  })&&Object.values(s.actionQueues.byResident).every(rows=>rows.every(q=>q.type==='object'&&care(q.actionId)))&&
+  Object.values(s.actionQueues.blockedByResident).every(rows=>!rows.length),'city3-care-step-controlled-scope');
+ const access=ok(deriveCity3ControlledAccess(old,layout,topology));
+ const native=ok(restoreIndependentCheckpointBytes(JSON.stringify({kind:'mob-independent-checkpoint',schema:layout.schema,layout}),{spatial:access.spatial}));
+ const root=native.root,owner=captureNativeEffectOwner(root,topology);
+ same(snapshotIndependentHousehold(root),layout,'city3-care-step-controlled-inverse');
+ const events=advanceHouseholdRuntime(root,.3,null,owner);
+ const controlled=snapshotIndependentHousehold(root);
+ same(controlled.clock,{...old.clock,minutes:after},'city3-care-step-clock');
+ for(const key of ['calendar','socialGraph','artMarket'])
+  same(controlled.shared[key],s[key],'city3-care-step-global-domain');
+ const layouts={[hid]:controlled},counts={[hid]:events?.length??0};
+ for(const id of ids){
+  if(id===hid)continue;
+  const address=addressOf(old,id),local=previous.layouts[id];
+  const stepped=advanceCompactCareOwnerAtCityClock(JSON.stringify({kind:'mob-independent-checkpoint',schema:local.schema,layout:local}),
+   {topology,address,after,sportsWorld:controlled.shared.sportsWorld});
+  need(stepped.ok,'city3-care-step-'+(stepped.reason??'neighbor-unqualified'));
+  same(stepped.layout.clock,controlled.clock,'city3-care-step-clock');
+  layouts[id]=stepped.layout;counts[id]=stepped.eventCount;
+ }
+ const made=projectLayouts(layouts);
+ same(made.layouts,layouts,'city3-care-step-inverse');
+ same(made.state.clock,controlled.clock,'city3-care-step-clock');
+ return {made,summary:freeze({qualificationOnly:true,steps:1,owners:ids.length,minutes:.3,eventCounts:counts})};
+}
+
+/** B2c.12: a finite detached computation, not a save or runtime lease.
+ * Ingress is strict; all newly produced owner images are fully checked.
+ * Only the already-checked immutable previous result and the selected
+ * City2 origin are reused inside this closure. No caller-supplied next
+ * state, time, root or validation bypass. The envelope caller checks
+ * continuation after each next() before requesting the next native step. */
+export const CITY3_CARE_BATCH_STEPS=3;
+export function beginCity3CompactCareSequence(sourceBytes,previousStateBytes,topology,catalog=topology?.catalog){
+ return guarded(()=>{
+  need(catalog===topology?.catalog,'city3-care-step-catalog');
+  // Keep the validated topology inputs fixed across the detached calls.
+  // Catalog and spatial identities are the original trusted values;
+  // the caller's mapping and container are not retained as mutable inputs.
+  const context=Object.freeze({...topology,mapping:freeze(copy(topology.mapping))});
+  const parsed=selected(sourceBytes,context);
+  let previous=checkState(decode(previousStateBytes),parsed,catalog,context),remaining=CITY3_CARE_BATCH_STEPS,busy=false;
+  return Object.freeze({ok:true,next(){
+   if(arguments.length!==0||remaining===0||busy)return Object.freeze({ok:false,reason:'city3-care-sequence-request'});
+   busy=true;
+   try{
+    const result=guarded(()=>{
+     const {made,summary}=advanceCheckedCareStep(previous,context,layouts=>
+      projectCheckedOwnerLayouts(parsed,previous,layouts,context,catalog));
+     previous=made;remaining--;
+     if(remaining===0)previous=null;
+     return Object.freeze({ok:true,state:made.state,layouts:made.layouts,summary});
+    });
+    if(!result.ok){remaining=0;previous=null;}
+    return result;
+   }finally{busy=false;}
+  }});
  });
 }

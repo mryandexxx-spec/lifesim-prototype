@@ -12,7 +12,7 @@ import {captureCityMigration,prepareCityMigration,commitCityMigration,prepareCit
  previewCity3InitialRecoveryRestore,commitCity3InitialRecoveryRestore} from '../src/city/persistence-session.js';
 import {memory,lockProvider,SOURCE_KEY,BOUND_KEY} from './world-02-c-storage-fixture.mjs';
 import {parseCityEnvelope,readCitySourceFence} from '../src/city/persisted-state.js';
-import {prepareCityOwnerMigration,verifyCityOwnerMigration,assembleCityOwnerState,restoreCityOwnerState,projectCityOwnerLayouts,captureCity3CompactHome,qualifyCity3CompactHomeAction} from '../src/city/city3-owner-state.js';
+import {prepareCityOwnerMigration,verifyCityOwnerMigration,assembleCityOwnerState,restoreCityOwnerState,projectCityOwnerLayouts,captureCity3CompactHome,qualifyCity3CompactHomeAction,projectCity3CompactCareStep,beginCity3CompactCareSequence} from '../src/city/city3-owner-state.js';
 import {catalogSnapshot,createCityCatalog} from '../src/city/catalog.js';
 import {acceptCareerOffer} from '../src/career-job-board.js';
 import {residentIdsForSimulation,setIndependentHouseholdControls} from '../src/resident-activity-runtime.js';
@@ -1366,4 +1366,46 @@ test('WORLD-04 B2c.11 batch pause, refusal, cancellation and write faults preser
  ok(commitCity3RecoveryRestore(recovery,{savedExportConfirmed:true}));
  const cold=z.open();assert.equal(cold.status,'ready',cold.reason);
  assert.deepEqual(cold.state,parsed.envelope.state);assert.equal(z.storage.pair().source,f.x.f.original);
+});
+
+test('WORLD-04 B2c.12 finite checked sequence equals every strict native step without caller state or time injection',async t=>{
+ const f=await careStepSessionFixture(t),initial=f.start.parsed.envelope.state,source=f.start.parsed.envelope.recovery.bytes;
+ const expected=[];let state=initial;
+ const start=performance.now();
+ for(let i=0;i<3;i++){
+  const n=ok(projectCity3CompactCareStep(source,JSON.stringify(state),top));
+  expected.push(n);state=n.state;
+ }
+ const strictProjectionMs=performance.now()-start;
+ const caller={...top,mapping:copy(top.mapping)};
+ const begin=performance.now(),sequence=ok(beginCity3CompactCareSequence(source,JSON.stringify(initial),caller));
+ assert.equal(Object.isFrozen(sequence),true);
+ refused(sequence.next({minutes:10}),'city3-care-sequence-request');
+ caller.mapping.lotId='untrusted-replacement';
+ caller.spatial=null;
+ const actual=[];
+ for(let i=0;i<3;i++)actual.push(ok(sequence.next()));
+ const reusedProjectionMs=performance.now()-begin;
+ refused(sequence.next(),'city3-care-sequence-request');
+ for(let i=0;i<3;i++){
+  assert.deepEqual(actual[i].state,expected[i].state);
+  assert.deepEqual(actual[i].layouts,expected[i].layouts);
+  assert.deepEqual(actual[i].summary,expected[i].summary);
+  assert.equal(Object.isFrozen(actual[i].state),true);
+  assert.equal(Object.isFrozen(actual[i].layouts),true);
+  assert.equal(Object.isFrozen(actual[i].state.households),true);
+  assert.equal(actual[i].bytes,undefined);
+ }
+ assert.equal(beginCity3CompactCareSequence(source,JSON.stringify({...initial,schema:99}),top).ok,false);
+ assert.equal(beginCity3CompactCareSequence('invalid',JSON.stringify(initial),top).ok,false);
+ const paused=copy(f.layouts);
+ for(const l of Object.values(paused)){
+  l.clock.paused=true;
+  for(const [person,link] of Object.entries(l.linksByResident))
+   if(link.dwellingId===l.activeDwellingId)l.runtimeClockByResident[person].paused=true;
+ }
+ const stopped=ok(beginCity3CompactCareSequence(source,JSON.stringify(f.build(paused).parsed.envelope.state),top));
+ refused(stopped.next(),'city3-care-step-scope');
+ refused(stopped.next(),'city3-care-sequence-request');
+ console.log('WORLD_B2C12_SEQUENCE '+JSON.stringify({steps:3,strictProjectionMs,reusedProjectionMs}));
 });
