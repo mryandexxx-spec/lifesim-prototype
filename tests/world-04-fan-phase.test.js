@@ -116,7 +116,7 @@ test('WORLD-04 fan actual physical TV command crosses genuine final whistle in .
   walked||=getActor(r,'alex').action?.phase==='walking';using||=getActor(r,'alex').action?.phase==='using';
   if(r.minutes<match.end&&r.minutes+.3>=match.end){
    assert.equal(getActor(r,'alex').action?.phase,'using');
-   const continuous=cold(r);r=cold(r);advanceHouseholdRuntime(continuous,.3);advanceHouseholdRuntime(r,.3);
+   const continuous=r;r=cold(r);advanceHouseholdRuntime(continuous,.3);advanceHouseholdRuntime(r,.3);
    assert.deepEqual(copy(r),copy(continuous));assert.ok(++steps<100);break;
   }
   advanceHouseholdRuntime(r,.3);assert.ok(++steps<100);
