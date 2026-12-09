@@ -1155,6 +1155,7 @@ export function prepareCompactDraftJoinLayout(raw,{topology,address,profile,next
   const candidate=copy(before),familyId=before.linksByResident[before.selectedId]?.familyId;
   assert(typeof familyId==='string','checkpoint-compact-join-family');
   candidate.nextResidentSerial=nextResidentSerial;
+  if(own(candidate.shared,'characterLibrary'))candidate.shared.characterLibrary.nextResidentSerial=nextResidentSerial;
   initializeNewOwner(candidate,id,profile,point,familyId);
   const next=restoreNativeCheckpoint(candidate,id,profile.aspirationId,null,root.world),saved=snapshotIndependentHousehold(next);
   for(const who of Object.keys(before.people)){
@@ -1177,7 +1178,8 @@ export function prepareCompactDraftJoinLayout(raw,{topology,address,profile,next
   assert(registerPerson(expectedGraph,id)&&setLifeStage(expectedGraph,id,'adult'),'checkpoint-compact-join-graph');
   nativeEqual(expectedGraph,saved.shared.socialGraph,'compact-join-graph');
   for(const [key,value] of Object.entries(s))if(key!=='socialGraph')
-   nativeEqual(value,extended.has(key)?withoutNewRow(saved.shared[key]):saved.shared[key],'compact-join-'+key);
+   nativeEqual(key==='characterLibrary'?{...value,nextResidentSerial}:value,
+    extended.has(key)?withoutNewRow(saved.shared[key]):saved.shared[key],'compact-join-'+key);
   assert(Object.keys(saved.shared).every(k=>own(s,k)),'checkpoint-compact-join-new-domain');
   const bytes=JSON.stringify({kind:CHECKPOINT_KIND,schema:1,layout:saved});
   const verified=validateCompactOwnerCheckpointBytes(bytes,{topology,address});

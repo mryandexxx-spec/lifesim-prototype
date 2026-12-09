@@ -4,11 +4,12 @@ import {newHousehold,loadHousehold,setHouseholdAutonomy} from '../src/household.
 import {createProfile} from '../src/trait-catalog.js';
 import {proposeCharacterCreation} from '../src/character-library.js';
 import {createNeighborhoodTopology} from '../src/city/neighborhood-content.js';
-import {openIndependentStorageSession,prepareCompactDraftJoinLayout,qualifyCompactLocalAction,validateCompactOwnerCheckpointBytes} from '../src/independent-migration-stage.js';
+import {openIndependentStorageSession,prepareCompactDraftResidenceLayout,prepareCompactDraftJoinLayout,qualifyCompactLocalAction,validateCompactOwnerCheckpointBytes} from '../src/independent-migration-stage.js';
 import {captureCityMigration,prepareCityMigration,commitCityMigration,prepareCity3InitialMigration,commitCity3InitialMigration,acquireSaveLease,releaseSaveLease,openCity3StorageSession,captureCity3Recovery,recordRecoveryExport,previewCity3RecoveryRestore,commitCity3RecoveryRestore,exportRecoveryBranch} from '../src/city/persistence-session.js';
 import {parseCity3Envelope,prepareCity3CurrentEnvelope,prepareCity3CompactDraftJoinEnvelope} from '../src/city/city3-envelope.js';
 import {projectCity3CompactDraftJoin} from '../src/city/city3-owner-state.js';
 import {createProspectiveResidentialGeometry,restoreCompactResidentialWorld,compactNativeLotView} from '../src/city/native-lot.js';
+import {detachLoadedV1Household} from '../src/resident-registry.js';
 import {isWalkable,findPath} from '../src/navigation.js';
 import {memory,lockProvider,SOURCE_KEY,BOUND_KEY} from './world-02-c-storage-fixture.mjs';
 const copy=x=>JSON.parse(JSON.stringify(x));
@@ -124,4 +125,27 @@ test('WORLD-04 M1 native completed care life is preserved while live care lease 
  const y=await setup(t),request={id:y.ids[1],lotId:y.address.lotId},pending=ok(y.session.prepareJoinResidence(y.session.state,request));
  const external=ok(prepareCity3CompactDraftJoinEnvelope(y.storage.pair().bound,request,top));y.storage.values.set(BOUND_KEY,external.bytes);
  no(y.session.commitJoinResidence(pending.preview,{confirmed:true}),'stale-predecessor');assert.equal(y.storage.boundWrites(),0);assert.equal(y.storage.pair().bound,external.bytes);assert.equal(y.storage.pair().source,y.original);
+});
+
+test('WORLD-04 M1 native target library preserves its waiting draft when canonical resident watermark rises',()=>{
+ let r=loadHousehold(copy(newHousehold('2026-11-23')));setHouseholdAutonomy(r,false);const profiles=[];
+ for(let i=0;i<3;i++){
+  const made=ok(proposeCharacterCreation(r,{identity:{firstName:'Serial'+i,lastName:'Fixture',lifeStage:'adult'},personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}},loadHousehold));
+  r=made.root;profiles.push(copy(r.characterLibrary.profilesById[made.id]));
+ }
+ assert.equal(r.characterLibrary.nextResidentSerial,6);
+ const address={householdId:'residence-sage-cottage',dwellingId:'home-sage-cottage',lotId:'sage-cottage'},clock=detachLoadedV1Household(r).clock;
+ const first=ok(prepareCompactDraftResidenceLayout({topology:top,address,profile:profiles[0],clock,nextResidentSerial:4,
+  globals:{calendar:r.calendar,sportsWorld:r.sportsWorld,...(r.artMarket?{artMarket:r.artMarket}:{})},allocators:{nextEmploymentId:r.careerSystem.nextEmploymentId,nextApplicationId:r.recruitmentSystem.nextApplicationId}}));
+ // Native transport fixture: genuine CAS profile4 is a waiting target draft.
+ // This is a pure native computation edge, not City3 profile-create authority.
+ const before=copy(first.layout);before.nextResidentSerial=5;
+ before.shared.characterLibrary={schema:1,nextResidentSerial:5,profilesById:{[profiles[1].id]:profiles[1]}};
+ ok(validateCompactOwnerCheckpointBytes(checkpoint(before),{topology:top,address}));
+ const original=JSON.stringify(before),joined=ok(prepareCompactDraftJoinLayout(checkpoint(before),{topology:top,address,profile:profiles[2],nextResidentSerial:6}));
+ assert.equal(JSON.stringify(before),original);assert.equal(joined.layout.nextResidentSerial,6);assert.equal(joined.layout.shared.characterLibrary.nextResidentSerial,6);
+ assert.deepEqual(joined.layout.shared.characterLibrary.profilesById,before.shared.characterLibrary.profilesById);
+ assert.deepEqual(joined.layout.people[profiles[0].id],before.people[profiles[0].id]);
+ assert.deepEqual(Object.keys(joined.layout.people),[profiles[0].id,profiles[2].id]);
+ ok(validateCompactOwnerCheckpointBytes(joined.bytes,{topology:top,address}));
 });
