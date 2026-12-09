@@ -18,7 +18,7 @@ import {acceptCareerOffer} from '../src/career-job-board.js';
 import {residentIdsForSimulation,setIndependentHouseholdControls} from '../src/resident-activity-runtime.js';
 import {snapshotIndependentHousehold,savedResidentActor} from '../src/resident-registry.js';
 import {prepareIndependentCheckpointWrite,restoreIndependentCheckpointBytes,validateCompactOwnerCheckpointBytes,beginDetachedCompactCareWorkset} from '../src/independent-migration-stage.js';
-import {partitionDetachedOwnerSlice,restoreDetachedOwnerSlice,partitionNativeCheckpoint,sameDetachedOwnerSliceNativeInput,sameCityPartitionNativeInput} from '../src/city/persisted-state.js';
+import {partitionDetachedOwnerSlice,restoreDetachedOwnerSlice,partitionNativeCheckpoint,sameDetachedOwnerSliceNativeInput,sameCityPartitionNativeInput,city3ProjectionPartitionInput,partitionDetachedOwnerSliceForCity3Projection} from '../src/city/persisted-state.js';
 import {previewNativeDestination,enqueueNativeTravel,dispatchNativeTravel} from '../src/city/spatial-runtime.js';
 import {spatialEdge,spatialPortal,canEnterSpatialLot} from '../src/city/spatial.js';
 import {createProspectiveResidentialGeometry,createCompactResidentialWorld,compactNativeLotView} from '../src/city/native-lot.js';
@@ -1458,13 +1458,13 @@ test('WORLD-04 B2c.13 transient native workset matches every cold step for three
  const verifiedSlicesReused=actual.reduce((n,x)=>n+x.diagnostics.verifiedSlicesReused,0);
  const coldSlicesRestored=actual.reduce((n,x)=>n+x.diagnostics.coldSlicesRestored,0);
  assert.equal(verifiedSlicesReused+coldSlicesRestored,9);
- assert.ok(verifiedSlicesReused>0,'must demonstrate actual redundant inverse elimination');
  for(let i=0;i<3;i++){
   assert.equal(JSON.stringify(actual[i].layouts),JSON.stringify(expected[i].layouts));
   assert.equal(Object.isFrozen(actual[i].diagnostics),true);
  }
  console.log('WORLD_B2C13_WORKSET '+JSON.stringify({steps:3,owners:3,coldProjectionMs,worksetProjectionMs}));
  console.log('WORLD_B2C14_REUSE '+JSON.stringify({steps:3,owners:3,verifiedSlicesReused,coldSlicesRestored,coldProjectionMs,worksetProjectionMs}));
+ assert.ok(verifiedSlicesReused>0,'must demonstrate actual redundant inverse elimination');
 });
 
 test('WORLD-04 B2c.14 exact partition input comparator refuses value and native order changes without minting a root',async t=>{
@@ -1475,6 +1475,16 @@ test('WORLD-04 B2c.14 exact partition input comparator refuses value and native 
  const compare=(a,b)=>sameDetachedOwnerSliceNativeInput(a,b,top.catalog,address,top);
  const match=ok(compare(state,copy(state)));assert.equal(match.same,true);
  assert.equal(match.root,undefined);assert.equal(match.layout,undefined);
+ const aligned=city3ProjectionPartitionInput(state);
+ assert.deepEqual(aligned,state);
+ assert.notEqual(JSON.stringify(aligned.systems.career),JSON.stringify(state.systems.career));
+ assert.equal(ok(compare(state,aligned)).same,false);
+ assert.equal(ok(compare(aligned,city3ProjectionPartitionInput(aligned))).same,true);
+ const projected=ok(partitionDetachedOwnerSliceForCity3Projection(raw,top.catalog,address,top));
+ assert.deepEqual(projected.state,state);
+ assert.equal(JSON.stringify(projected.state),JSON.stringify(aligned));
+ assert.equal(JSON.stringify(projected.layout),JSON.stringify(slice.layout));
+ assert.deepEqual(projected.identities,slice.identities);
  const changed=copy(state);changed.clock.minutes+=.3;
  assert.equal(ok(compare(state,changed)).same,false);
  // Reordering the outer partition fields is harmless because the inverse

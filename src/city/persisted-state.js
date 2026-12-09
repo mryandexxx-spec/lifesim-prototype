@@ -748,7 +748,27 @@ function ownerSliceResult(state,checked){
     identities:freeze(copy(directory?directory.list():checked.identities)),
     referenceOnlyIds:freeze([...(directory?directory.referenceOnlyIds:checked.referenceOnlyIds)])});
 }
+/** B2c.14 R2: align the generated partition's allocator field order
+ * with the existing City3 lower() reconstruction before its FIRST strict
+ * inverse. This does not change any value, the durable city format or the
+ * cold reader. No general key sorting; exact input comparison still applies. */
+export function city3ProjectionPartitionInput(state){
+  const next=copy(state);
+  for(const [system,field] of [['career','nextEmploymentId'],['recruitment','nextApplicationId']]){
+    const value=next.systems[system];
+    if(!value||!own(value,field))continue;
+    const allocator=value[field];delete value[field];value[field]=allocator;
+  }
+  return next;
+}
 export function partitionDetachedOwnerSlice(bytes,catalog,address,topology=null){
+  return partitionDetachedOwnerSliceImpl(bytes,catalog,address,topology,false);
+}
+/** Produces a newly strictly restored slice, never accepts a caller proof. */
+export function partitionDetachedOwnerSliceForCity3Projection(bytes,catalog,address,topology=null){
+  return partitionDetachedOwnerSliceImpl(bytes,catalog,address,topology,true);
+}
+function partitionDetachedOwnerSliceImpl(bytes,catalog,address,topology,projectionOrder){
   return guarded(()=>{
     const {binding,intake}=detachedOwnerSliceContext(catalog,address,topology);
     if(readBinding(binding).compactTopology){
@@ -756,7 +776,8 @@ export function partitionDetachedOwnerSlice(bytes,catalog,address,topology=null)
       const raw=JSON.parse(bytes);
       requireValue(exact(raw,['kind','schema','layout'])&&raw.kind==='mob-independent-checkpoint'&&raw.schema===1&&
         raw.layout?.schema===1,'city-owner-slice-inverse');
-      const checked=strictLayout(raw.layout,binding),state=partitionLayout(checked.layout,binding,intake);
+      const checked=strictLayout(raw.layout,binding),partition=partitionLayout(checked.layout,binding,intake);
+      const state=projectionOrder?city3ProjectionPartitionInput(partition):partition;
       return ownerSliceResult(state,restorePartition(state,binding,intake));
     }
     const decoded=restoreIndependentCheckpointBytes(bytes);
@@ -764,7 +785,8 @@ export function partitionDetachedOwnerSlice(bytes,catalog,address,topology=null)
     const layout=snapshotIndependentHousehold(decoded.root);
     const raw=JSON.parse(bytes);
     requireValue(equal(raw.layout,layout)&&raw.schema===1,'city-owner-slice-inverse');
-    const checked=strictLayout(layout,binding),state=partitionLayout(checked.layout,binding,intake);
+    const checked=strictLayout(layout,binding),partition=partitionLayout(checked.layout,binding,intake);
+    const state=projectionOrder?city3ProjectionPartitionInput(partition):partition;
     return ownerSliceResult(state,restorePartition(state,binding,intake));
   });
 }

@@ -5,7 +5,7 @@
  * native-sized geometry only. All native projection metadata is read-only
  * transport, never an allocator or an independent gameplay root.
  */
-import {parseCityEnvelope,restoreCityPartition,partitionNativeCheckpoint,partitionDetachedOwnerSlice,restoreDetachedOwnerSlice,sameCityPartitionNativeInput,sameDetachedOwnerSliceNativeInput} from './persisted-state.js';
+import {parseCityEnvelope,restoreCityPartition,partitionNativeCheckpoint,partitionDetachedOwnerSlice,restoreDetachedOwnerSlice,sameCityPartitionNativeInput,sameDetachedOwnerSliceNativeInput,city3ProjectionPartitionInput,partitionDetachedOwnerSliceForCity3Projection} from './persisted-state.js';
 import {catalogSnapshot} from './catalog.js';
 import {createSpatialGeometry,spatialPortal,spatialEdge,canEnterSpatialLot} from './spatial.js';
 import {createPopulationDirectory} from '../population-directory.js';
@@ -371,10 +371,11 @@ function projectCheckedOwnerLayouts(parsed,previous,layouts,topology,catalog,sta
   let slice;
   if(hid===old.control.householdId){
    const made=ok(partitionNativeCheckpoint(layout,parsed.binding,parsed.intake));
-   slice=originSlice(parsed,made.state);
+   slice=originSlice(parsed,stats?city3ProjectionPartitionInput(made.state):made.state);
   }else{
    const bytes=JSON.stringify({kind:'mob-independent-checkpoint',schema:layout.schema,layout});
-   slice={address,...ok(partitionDetachedOwnerSlice(bytes,catalog,address,topology))};
+   const partition=stats?partitionDetachedOwnerSliceForCity3Projection:partitionDetachedOwnerSlice;
+   slice={address,...ok(partition(bytes,catalog,address,topology))};
   }
   same(slice.layout,layout,'city3-projected-native-inverse');
   slices.push(slice);
