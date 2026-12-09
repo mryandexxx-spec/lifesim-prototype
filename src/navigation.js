@@ -1,6 +1,6 @@
 /** Headless navigation: room geometry in world X/Z coordinates, no PlayCanvas dependency. */
 import {FRIDGE_LAYOUT} from './fridge-interaction.js';
-import {constructionContains,constructionWallAt,constructionParcelBounds,isCompactConstruction} from './construction.js';
+import {constructionContains,constructionWallAt,constructionWallAlongSegment,constructionParcelBounds,isCompactConstruction} from './construction.js';
 import {insideLot,legacyLotWallAt,OUTDOORS_SCHEMA} from './lot-surface.js';
 import {poolWaterNear,poolWaterAlongSegment} from './pool-topology.js';
 import {outdoorFeatureObstacles} from './outdoor-catalog.js';
@@ -73,11 +73,12 @@ function segmentHitsObstacle(from,to,rect){
   return true;
 }
 
-/** Conservative segment test; rectangular obstacles use continuous clipping.
- * Existing point checks remain for construction, pool and surface geometry.
+/** Conservative segment test; furniture and native wall cells use continuous
+ * clipping. Remaining point checks retain the existing surface semantics.
  */
 export function isClearLine(from,to,layout=null){
   if (!isWalkable(from.x, from.z,layout) || !isWalkable(to.x, to.z,layout)) return false;
+  if(dynamicConstruction(layout)&&constructionWallAlongSegment(layout,from,to))return false;
   if(obstaclesFor(layout).some(rect=>segmentHitsObstacle(from,to,rect)))return false;
   if(layout?.outdoors?.schema===OUTDOORS_SCHEMA&&(layout?.construction?.schema===1||isCompactConstruction(layout))&&
     (poolWaterAlongSegment(layout.outdoors,from,to,ACTOR_RADIUS)||

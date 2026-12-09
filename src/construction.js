@@ -434,6 +434,39 @@ export function constructionWallAt(world,x,z,radius=.26){
   }
   return false;
 }
+/** Continuous collision for the native .26m body, with exactly the point
+ * predicate's OPEN normal faces and CLOSED cell ends. Derived cells belong
+ * to the same immutable construction identity as the native topology cache.
+ * Render/mount wall inventories and the point predicate stay unchanged.
+ */
+export function constructionWallAlongSegment(world,from,to){
+  const state=world?.construction||world;
+  if(state?.schema===2&&!isCompactConstruction(state))return true;
+  if(!state||state.legacy||state.schema!==1&&!isCompactConstruction(state))return false;
+  if(![from?.x,from?.z,to?.x,to?.z].every(Number.isFinite))return true;
+  const topo=topology(state),radius=.26,half=radius+.055;
+  if(!topo.navigationWallCells)topo.navigationWallCells=constructionWallSegments(state)
+    .filter(w=>!topo.doors.has(w.id)&&
+      (!['east','south'].includes(w.starterSide)||topo.solid.has(w.starterSide)))
+    .map(w=>({horizontal:w.axis==='h',tangent:(w.axis==='h'?w.i:w.j)*BUILD_STEP,
+      normal:(w.axis==='h'?w.j:w.i)*BUILD_STEP}));
+  for(const wall of topo.navigationWallCells){
+    const tangent=wall.horizontal?from.x:from.z,delta=(wall.horizontal?to.x:to.z)-tangent;
+    const low=wall.tangent-radius,high=wall.tangent+BUILD_STEP+radius;
+    let begin=0,end=1;
+    if(delta===0){if(tangent<low||tangent>high)continue;}
+    else{
+      const a=(low-tangent)/delta,b=(high-tangent)/delta;
+      begin=Math.max(0,Math.min(a,b));end=Math.min(1,Math.max(a,b));
+      if(begin>end)continue;
+    }
+    const normal=(wall.horizontal?from.z:from.x)-wall.normal,
+      change=(wall.horizontal?to.z-from.z:to.x-from.x),
+      a=normal+change*begin,b=normal+change*end;
+    if(Math.max(a,b)>-half&&Math.min(a,b)<half)return true;
+  }
+  return false;
+}
 export function constructionBounds(world){
   const state=world?.construction||world;
   const cs=state?.floorCells||newConstructionWorld().floorCells;
