@@ -88,8 +88,8 @@ jobs:
               jobs=pages('actions/runs/'+str(run['id'])+'/jobs','jobs',{'filter':'all'})
               return any(step.get('name')=='Archive immutable C corpus before candidate execution' and step.get('conclusion')=='success'
                   for job in jobs for step in job.get('steps',[]))
-          
-          
+
+
           def pr_run_identity(run,pr,workflow):
               head_repo=pr['head'].get('repo')
               return bool(head_repo and run.get('event')=='pull_request'
@@ -98,7 +98,7 @@ jobs:
                   and run.get('head_branch')==pr['head']['ref']
                   and (run.get('head_repository') or {}).get('id')==head_repo['id']
                   and run['created_at']>=pr['created_at'])
-          
+
           sha=os.environ['GITHUB_SHA']
           prs=pages('commits/'+sha+'/pulls',None)
           merged=[pr for pr in prs if pr.get('merged_at') and pr.get('merge_commit_sha')==sha
@@ -167,6 +167,8 @@ jobs:
           chmod -R a-w .world02-c-corpus
       - name: Reject automatic historical workflow reactivation
         run: node scripts/ci-guard.mjs
+      - name: Restore exact rights-qualified sofa release
+        run: python3 scripts/stage-furniture-a2.py
       - name: Check game rules and browser source syntax
         run: |
           if test -f scripts/world-02-c-prepare.mjs; then
@@ -324,6 +326,10 @@ jobs:
           node --check src/meshy-room-v2-data.js
           node --check src/meshy-room-v3-data.js
           node --check src/meshy-furniture-visual.js
+          node --check src/storage-contact.mjs
+          node --check src/storage-reach-preview.mjs
+          node --check src/storage-hand-calibration.mjs
+          node --check src/storage-hand-calibrations.mjs
           node --check src/dining.js
           node --check src/grill-catalog.js
           node --check src/grill-r1.js
@@ -512,7 +518,7 @@ jobs:
           cp src/population-directory.js src/resident-eviction.mjs site/src/
           cp src/resident-history-ids.js src/resident-population.js src/character-library.js src/cas-create-ui.js src/cas-portrait-capture.mjs src/trait-picker.js src/resident-membership.js src/resident-registry.js src/resident-activity-runtime.js src/resident-social-runtime.js src/resident-hud.js site/src
           cp src/cas-studio-lifecycle.mjs src/cas-studio-session.mjs src/cas-studio-native-scope.mjs src/cas-studio-room.mjs src/cas-studio-preview.mjs src/cas-studio-host.mjs src/cas-studio-creator-model.mjs src/cas-studio-creator-ui.mjs src/cas-studio-reactions.mjs src/cas-studio-reaction-bank.mjs site/src/
-          cp src/appearance-recipe.mjs src/a5-admission.mjs src/cas-runtime-catalog.mjs src/cas-wardrobe-catalog.mjs src/cas-release.mjs src/a5-care-presentation.mjs src/a5-physical-social.mjs src/a5-world-motion-policy.mjs src/a5-world-special-motion.mjs src/a5-bed-sleep.mjs src/a5-bed-transition-core.mjs src/a5-kitchen-motion.mjs src/a5-g2-phase.mjs src/a5-g2-marker.mjs src/a5-mixamo-policy.mjs src/a5-mixamo-standing.mjs src/a5-mixamo-walk.mjs src/a5-mixamo-seat.mjs src/a5-mixamo-dance.mjs src/a5-mixamo-transitions.mjs src/a5-locomotion-transitions.mjs site/src/
+          cp src/appearance-recipe.mjs src/a5-admission.mjs src/cas-runtime-catalog.mjs src/cas-wardrobe-catalog.mjs src/cas-release.mjs src/a5-care-presentation.mjs src/a5-physical-social.mjs src/a5-world-motion-policy.mjs src/a5-world-special-motion.mjs src/a5-bed-sleep.mjs src/a5-bed-transition-core.mjs src/a5-kitchen-motion.mjs src/wash-workspace.mjs src/cook-workspace-profile.mjs src/prep-worktop-profile.mjs src/prep-board-visual.mjs src/prep-bowl-visual.mjs src/prep-ingredients-visual.mjs src/a5-g2-phase.mjs src/a5-g2-marker.mjs src/a5-mixamo-policy.mjs src/a5-mixamo-standing.mjs src/a5-mixamo-walk.mjs src/a5-mixamo-seat.mjs src/a5-mixamo-dance.mjs src/a5-mixamo-transitions.mjs src/a5-locomotion-transitions.mjs site/src/
           cp licenses/cas-a5/PlayCanvas-v2.24.1-MIT.txt site/vendor/PlayCanvas-LICENSE.txt
           python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
           PYTHONPATH="$RUNNER_TEMP/cas-pillow" python3 scripts/stage-cas-runtime.py site/a5-preview/
@@ -549,12 +555,14 @@ jobs:
           cp src/hud-panel.js site/src/
           cp src/need-trends.js site/src/
           cp src/furniture-catalog.js src/furniture-layout.js src/furniture-editor.js src/furniture-transform.js src/furniture-hold.js site/src/
+          cp src/furniture-support-surfaces.js site/src/
+          cp src/furniture-attachments.js src/furniture-placeables.js src/furniture-support-picking.js site/src/
           cp src/furniture-shop.js src/furniture-value.js site/src/
           cp src/marketplace-home.js site/src/
           cp src/mounted-lighting.js site/src/
           cp src/window-mount.js site/src/
           cp src/furniture-products.js src/furniture-procedural-library.js src/furniture-thumbnails.js src/seat-furniture.js src/dining.js src/furniture-interactions.js site/src/
-          cp src/meshy-furniture-policy.js src/meshy-furniture-visual.js src/bed-bedding-fit.mjs src/of-interior-assets.js src/of-vegetation-assets.js src/of-vegetation-far-data.js src/of-vegetation-visual.js src/of-garden-assets.js src/of-garden-visual.js src/of-outdoor-assets.js src/of-outdoor-visual.js site/src/
+          cp src/meshy-furniture-policy.js src/meshy-furniture-visual.js src/storage-contact.mjs src/storage-reach-preview.mjs src/storage-hand-calibration.mjs src/storage-hand-calibrations.mjs src/bed-bedding-fit.mjs src/of-interior-assets.js src/of-vegetation-assets.js src/of-vegetation-far-data.js src/of-vegetation-visual.js src/of-garden-assets.js src/of-garden-visual.js src/of-outdoor-assets.js src/of-outdoor-visual.js site/src/
           cp src/meshy-room-v2-data.js site/src/
           cp src/meshy-room-v3-data.js site/src/
           cp src/object-definition-registry.js src/object-effect-engine.js src/object-legacy-adapter.js src/shop-catalog-selector.js site/src/
@@ -648,18 +656,27 @@ jobs:
           cp assets/characters/cas-c3/*.glb assets/characters/cas-c3/manifest.json assets/characters/cas-c3/c4-*.json assets/characters/cas-c3/MAKEHUMAN-CC0.txt site/assets/characters/cas-c3/
           cp assets/characters/cas-c3/c4c-*.json assets/characters/cas-c3/c4c-heel-source-LICENSE.txt site/assets/characters/cas-c3/
           cp assets/characters/cas-c3/mira-c4c-preview.jpg site/assets/characters/cas-c3/
+          mkdir -p site/assets/props
+          cp assets/props/chef-knife-a2-b7ca78a3.glb assets/props/chef-knife-a1.NOTICE.txt assets/props/cutting-board-a2-528c764a.glb assets/props/cutting-board-a2.NOTICE.txt assets/props/prep-bowl-a1-0062fdf0.glb assets/props/prep-bowl-a1.NOTICE.txt assets/props/prep-vegetables-00d650fe.glb assets/props/prep-grain-flour-ad45a511.glb assets/props/prep-grain-rice-93bd1826.glb assets/props/prep-grain-spaghetti-045bfb28.glb assets/props/prep-milk-354f087d.glb assets/props/prep-cream-be1d6ae4.glb assets/props/prep-herbs-096892e9.glb assets/props/prep-ingredients.NOTICE.txt assets/props/copper-pot-a1-f8886e25.glb assets/props/copper-spoon-a1-73510947.glb assets/props/copper-cookware.NOTICE.txt site/assets/props/
           mkdir -p site/assets/furniture/meshy-room-v1
           cp assets/furniture/meshy-room-v1/*.glb site/assets/furniture/meshy-room-v1/
           cp assets/furniture/meshy-room-v1/manifest.json site/assets/furniture/meshy-room-v1/
+          cp assets/furniture/meshy-room-v1/wardrobe.open.o1-5344530e.NOTICE.txt site/assets/furniture/meshy-room-v1/
           mkdir -p site/assets/furniture/meshy-room-v1/thumbnails
           cp assets/furniture/meshy-room-v1/thumbnails/*.png site/assets/furniture/meshy-room-v1/thumbnails/
           mkdir -p site/assets/furniture/meshy-room-v2/thumbnails
           cp assets/furniture/meshy-room-v2/*.glb site/assets/furniture/meshy-room-v2/
           cp assets/furniture/meshy-room-v2/manifest.json site/assets/furniture/meshy-room-v2/
+          cp assets/furniture/meshy-room-v2/sink.farm.q-a1-72ded944.NOTICE.txt site/assets/furniture/meshy-room-v2/
           cp assets/furniture/meshy-room-v2/thumbnails/*.png site/assets/furniture/meshy-room-v2/thumbnails/
           mkdir -p site/assets/furniture/meshy-room-v3/thumbnails
           cp assets/furniture/meshy-room-v3/*.glb site/assets/furniture/meshy-room-v3/
           cp assets/furniture/meshy-room-v3/manifest.json site/assets/furniture/meshy-room-v3/
+          cp assets/furniture/meshy-room-v3/sofa.classic.a2-7593093b.NOTICE.txt site/assets/furniture/meshy-room-v3/
+          cp assets/furniture/meshy-room-v3/chair.cross.b1-eaf8d0a9.NOTICE.txt site/assets/furniture/meshy-room-v3/
+          cp assets/furniture/meshy-room-v3/stove.copper.a2-30c26bc7.NOTICE.txt site/assets/furniture/meshy-room-v3/
+          cp assets/furniture/meshy-room-v3/prep.stone.q-a1-6d5ea218.NOTICE.txt site/assets/furniture/meshy-room-v3/
+          cp assets/furniture/meshy-room-v3/sink.steel.q-s1-2348a4ee.NOTICE.txt site/assets/furniture/meshy-room-v3/
           cp assets/furniture/meshy-room-v3/thumbnails/*.png site/assets/furniture/meshy-room-v3/thumbnails/
           mkdir -p site/assets/furniture/of-r2/thumbnails
           cp assets/furniture/of-r2/*.glb site/assets/furniture/of-r2/
@@ -736,4 +753,3 @@ jobs:
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4
-

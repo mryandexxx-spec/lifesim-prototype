@@ -1,0 +1,30 @@
+Grab3D Wardrobe / Cozy Home Kit
+Source: https://grab3d.com/models/furniture/wardrobe/
+Original model: https://grab3d.com/dl/wardrobe/wardrobe.glb
+Specific license: https://grab3d.com/dl/wardrobe/LICENSE.txt
+Original full GLB SHA256: df52a981fb3ee3a936c0fad8517a33a780afcffbe46e3f199c4f5317aa07c8ae
+License: CC0-1.0, model and textures. Original license follows below.
+
+LifeSim derivative: uniform 2.24m fit and baked front orientation, reduced
+source index geometry, smaller PBR textures, core normalized ushort UVs;
+blue facades, crown, legs, drawer and interior retained. Two door pulls
+adapted to the existing measured rectangular hardware class. Hidden inside
+meeting strip removed for simultaneous leaves. Separate native doors and
+stationary lower drawer; no animations/skins/decoder extension.
+Derivative GLB: wardrobe.classic.g-w1-e07d808f.glb
+SHA256: e07d808f50f020a3993562cb9df4e3fa0dceff36a5e0190e59c37295a8fc5b53
+
+CC0 1.0 Universal (CC0 1.0) Public Domain Dedication
+
+To the extent possible under law, Grab3D has waived all copyright and related or neighboring rights to the
+3D models, textures and images in this package. This work is published from: Germany.
+
+https://creativecommons.org/publicdomain/zero/1.0/legalcode
+
+Origin / AI disclosure
+----------------------
+Method: procedural (no AI-generated geometry or textures, AI-assisted code)
+Built procedurally with Blender scripts. The scripts were written with the help of an AI coding assistant. No
+generative AI model produced the geometry or textures directly.
+If your platform asks whether AI was used in the creation process, note that the generator scripts were
+written with an AI coding assistant.

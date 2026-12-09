@@ -294,7 +294,7 @@ export function chooseKitchenPlan(world,from,stoveId){
 }
 export function cookingSourceValid(world,action){
   if(action?.id!=='cook'||!kitchenRecipe(action.recipeId))return false;
-  return Boolean(resolveActionFurniture(world,'cook',action.targetInstanceId)&&
-    resolveActionFurniture(world,'prep',action.prepInstanceId)&&
+  return Boolean(furnitureActionApproach(world,'cook',action.targetInstanceId)&&
+    furnitureActionApproach(world,'prep',action.prepInstanceId)&&
     furnitureActionApproach(world,'fridge'));
 }

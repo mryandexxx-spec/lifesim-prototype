@@ -61,7 +61,9 @@ test('R3 smoke contains only one bounded browser scenario; all extended jobs sha
   assert.ok(scope.includes('echo "required=$required" >> "$GITHUB_OUTPUT"'));
   assert.ok(!native.includes('github.head_ref'));
   const pages=jobs['cas-studio-pages-candidate'];assert.ok(pages);
-  assert.equal(pages.match(/^    if: (.+)$/m)?.[1],native.match(/^    if: (.+)$/m)?.[1]);
+  assert.equal(pages.match(/^    if: (.+)$/m)?.[1], "${{ needs.targeted.result == 'success' && (needs.targeted.outputs.cas_studio_native == 'true' || needs.targeted.outputs.c_probe == 'true') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}");
+  assert.ok(jobs.targeted.includes('c_probe: ${{ steps.c_corpus.outputs.probe }}'));
+  assert.ok(pages.includes('C_PROBE: ${{ needs.targeted.outputs.c_probe }}')&&pages.includes('timeout 240s node tests/world-02-c-browser.mjs'));
   assert.ok(pages.includes('python3 scripts/cas-studio-pages-candidate.py')&&pages.includes('contents: read')&&!pages.includes('deploy-pages')&&!pages.includes('npm test'));
  }
  assert.ok(!wf.includes('feat/lp-03-preferences'));

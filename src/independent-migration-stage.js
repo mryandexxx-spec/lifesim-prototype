@@ -9,7 +9,7 @@ import {projectEconomyIntent,adoptEconomyIntent} from './city/economy-owner.js';
 import {inspectV1Save} from './qsk-09-save-safety.js';
 import {loadHousehold,newHousehold,setHouseholdAutonomy} from './household.js';
 import {detachLoadedV1Household,reassembleLoadedV1Household,createIndependentSoloHousehold,createDetachedHouseholdIndex,savedResidentActor,snapshotIndependentHousehold,isIndependentIntegratedHousehold} from './resident-registry.js';
-import {enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions,ordinaryPersonalStopAllowed,applyOrdinaryPersonalStop,playerPoolStopAllowed,applyPlayerPoolStop} from './resident-activity-runtime.js';
+import {enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions,ordinaryPersonalStopAllowed,ordinaryPersonalStopRelease,applyOrdinaryPersonalStop,playerPoolStopAllowed,applyPlayerPoolStop} from './resident-activity-runtime.js';
 import {newActionQueues,restoreActionQueues,prepareQueueEdit,blockedActions,upgradeActionQueuesForTravel,restoreTravelActionQueues} from './action-queue.js';
 import {spatialContext,residentAtHome} from './city/spatial-context.js';
 import {enqueueNativeTravel,cancelNativeTravel,parkAwayHomeHead,applyNativeTravelHandoff} from './city/spatial-runtime.js';
@@ -40,7 +40,7 @@ import {restoreCalendar} from './calendar-core.js';
 import {restoreEventRecords} from './calendar-events.js';
 import {holidayDefinitions,restoreWeekendDays} from './calendar-holidays.js';
 import {restoreReminderReceipts} from './calendar-reminders.js';
-import {restoreConstructionWorld} from './construction.js';
+import {restoreConstructionWorld,BUILD_WALL_HEIGHTS} from './construction.js';
 import {restoreFurnitureWorld} from './furniture-catalog.js';
 import {migrateWindowMounts} from './window-mount.js';
 import {restoreOutdoorsWorld} from './lot-surface.js';
@@ -328,7 +328,7 @@ function validateSharedOwners(root,layout,index){
   holidays:Array.isArray(c?.holidays)?holidayDefinitions({holidays:c.holidays}).filter(h=>c.holidays.some(saved=>saved?.id===h.id)):[],
   reminderReceipts:restoreReminderReceipts(c?.reminderReceipts),weekendDays:restoreWeekendDays(c?.weekendDays)});
  const construction=restoreConstructionWorld(s.world?.construction);
- compare('world',{construction,furniture:migrateWindowMounts(construction,restoreFurnitureWorld(s.world?.furniture)),
+ compare('world',{construction,furniture:migrateWindowMounts(construction,restoreFurnitureWorld(s.world?.furniture,{ceilingY:BUILD_WALL_HEIGHTS[construction.wallHeightClass||'normal'].value})),
   outdoors:restoreOutdoorsWorld(s.world?.outdoors,construction,at)});
  compare('shop',restoreFurnitureShop(s.shop));
  compare('financialHistory',restoreFinancialHistory(s.financialHistory));
@@ -1364,9 +1364,11 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
      const layout=snapshotIndependentHousehold(root);
      const candidate=restoreNativeCheckpoint(layout,null,null,spatial);
      const actor=activeResidentActor(candidate,id);
+     const release=ordinaryPersonalStopRelease(root,id,expectedAction);
      if(!applyOrdinaryPersonalStop(candidate,id,actor?.action))return fail('stop-unqualified');
      const expected=copy(layout),row=expected.people[id].actor;
-     row.action=null;row.activitySession=null;row.event='Действие прервано по команде игрока';
+     if(release!==null)row.action.elapsed=release;
+     else {row.action=null;row.activitySession=null;row.event='Действие прервано по команде игрока';}
      nativeEqual(snapshotIndependentHousehold(candidate),expected,'ordinary-personal-stop');
      checkpointLineage.set(candidate,checkpointLineage.get(root));
      const proposal=prepareIndependentCheckpointWrite(candidate);

@@ -43,19 +43,48 @@ test('all 15 owner-approved existing SKUs are bound to their actual optimized GL
   const spec=meshyFurnitureSpec(item.sku);
   assert.ok(spec,item.sku);
   assert.equal(FURNITURE_PRODUCT_BY_ID[item.sku].prefabId,spec.prefabId);
-  assert.equal(meshyFurnitureUrl(item.sku),
-    './assets/furniture/meshy-room-v1/'+item.sku+'.glb');
-  const file=readFileSync(new URL('../'+item.file,import.meta.url));
-  assert.equal(file.length,item.bytes,item.sku+' byte length');
-  assert.equal(hash(file),item.sha256,item.sku+' sha256');
-  const glb=parseGLB(file),mesh=glb.meshes?.[0];
-  assert.ok(mesh&&mesh.primitives.length>=1);
-  for(const primitive of mesh.primitives){
-   const pos=glb.accessors[primitive.attributes.POSITION];
-   for(let i=0;i<3;i++){
-    assert.ok(Math.abs(pos.min[i]-spec.bounds.min[i])<.003,item.sku+' min '+i);
-    assert.ok(Math.abs(pos.max[i]-spec.bounds.max[i])<.003,item.sku+' max '+i);
+  // Original manifest assets remain intact. Independently pin the admitted
+  // articulated replacement; its bounds belong to the complete part assembly.
+  const original=readFileSync(new URL('../'+item.file,import.meta.url));
+  assert.equal(original.length,item.bytes);assert.equal(hash(original),item.sha256);
+  const replacements={
+   'dresser.reed':{file:'assets/furniture/meshy-room-v1/dresser.reed.q-d2-5f6d0817.glb',bytes:47412,sha256:'5f6d08177ed9fb5ffc824806a9bdd65692389c77334fafcf89a859d2d4be2cd3'},
+   'wardrobe.classic':{file:'assets/furniture/meshy-room-v1/wardrobe.classic.g-w1-e07d808f.glb',bytes:394172,sha256:'e07d808f50f020a3993562cb9df4e3fa0dceff36a5e0190e59c37295a8fc5b53'}
+  };
+  const active=replacements[item.sku]??item;
+  assert.equal(meshyFurnitureUrl(item.sku),'./'+active.file);
+  const file=readFileSync(new URL('../'+active.file,import.meta.url));
+  assert.equal(file.length,active.bytes,item.sku+' byte length');
+  assert.equal(hash(file),active.sha256,item.sku+' sha256');
+  const glb=parseGLB(file),positions=(glb.meshes??[]).flatMap(mesh=>mesh.primitives.map(p=>glb.accessors[p.attributes.POSITION]));
+  assert.ok(positions.length>0&&positions.every(p=>p.min?.length===3&&p.max?.length===3));
+  // G-W1 accessors are in each real hinge's local frame. Check the closed
+  // assembly in scene space, including every rest translation, rather than
+  // comparing disjoint mesh-local bounds with the complete cabinet.
+  const scenePositions=[];
+  if(item.sku==='wardrobe.classic'){
+   const visited=new Set();
+   function visit(id,parent=[0,0,0]){
+    assert.ok(!visited.has(id),'each wardrobe node visited exactly once');visited.add(id);
+    const node=glb.nodes[id];assert.ok(node);
+    assert.equal(node.matrix,undefined,'no unaccounted baked matrix');
+    assert.deepEqual(node.rotation??[0,0,0,1],[0,0,0,1],'closed rest rotation');
+    assert.deepEqual(node.scale??[1,1,1],[1,1,1],'closed rest scale');
+    const offset=(node.translation??[0,0,0]).map((v,i)=>v+parent[i]);
+    if(node.mesh!==undefined)for(const primitive of glb.meshes[node.mesh].primitives){
+     const a=glb.accessors[primitive.attributes.POSITION];
+     scenePositions.push({min:a.min.map((v,i)=>v+offset[i]),max:a.max.map((v,i)=>v+offset[i])});
+    }
+    for(const child of node.children??[])visit(child,offset);
    }
+   for(const id of glb.scenes[glb.scene??0].nodes)visit(id);
+   assert.equal(visited.size,glb.nodes.length,'all wardrobe parts included');
+   assert.equal(scenePositions.length,positions.length,'all wardrobe primitives included');
+  }
+  const assemblyPositions=scenePositions.length?scenePositions:positions;
+  for(let i=0;i<3;i++){
+   assert.ok(Math.abs(Math.min(...assemblyPositions.map(p=>p.min[i]))-spec.bounds.min[i])<.003,item.sku+' min '+i);
+   assert.ok(Math.abs(Math.max(...assemblyPositions.map(p=>p.max[i]))-spec.bounds.max[i])<.003,item.sku+' max '+i);
   }
  }
 });

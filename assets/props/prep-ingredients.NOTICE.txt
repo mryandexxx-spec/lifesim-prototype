@@ -1,0 +1,8 @@
+KPROP-04 ingredient visual props only. Vegetables: KayKit Restaurant Bits CC0, https://github.com/KayKit-Game-Assets/KayKit-Restaurant-Bits-1.0/tree/153c8a7535b48237854cb54ff6890679f8c574d1 ; flour/rice/spaghetti/milk/cream/herbs: 3DAssets.dev Fresh Produce and Groceries CC0-1.0 https://3dassets.dev/packs/fresh-produce-and-groceries (IDs 24425,24424,24423,24391,24392,24389). LifeSim adaptation: dimensions/support/UV crop or mesh reduction as required. Exact runtime SHA256:
+00d650fe49f50fd26ceb773dc376a0975480d1ad79a9744109534380c1f4f45d  prep-vegetables-00d650fe.glb
+ad45a511dfd3408ed086f8d24c37721ef51359dd405eaaf247479b8fbac5a0b7  prep-grain-flour-ad45a511.glb
+93bd18261a99d24fa9983fa3a317ac3dcfa3137e673f99dde78031ba83dd6b07  prep-grain-rice-93bd1826.glb
+045bfb28740d42f3c3352416835da0dc5ce2ffe266c83a5b12844de34327c990  prep-grain-spaghetti-045bfb28.glb
+354f087d7b1480d88c1e14e3c983d31914894e32a96d13871b219bba531fb6a0  prep-milk-354f087d.glb
+be1d6ae4f3eacef196297fc1845d0b722877940283b19e599f91dcf07a77f05e  prep-cream-be1d6ae4.glb
+096892e9b39120f809af793969bb27c3ff99efabcb36f1761a33786b4bc1989f  prep-herbs-096892e9.glb

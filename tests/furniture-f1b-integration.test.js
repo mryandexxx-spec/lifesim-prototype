@@ -96,7 +96,8 @@ test('fridge door hinge, hand targets, water, quilt and Meshy seat are instance-
     "fridgeHinge.setLocalEulerAngles(0,FRIDGE_LAYOUT.doorAngle*fridgeOpen,0)",
     "drop.setLocalPosition(-4.28+(i%5)*.22-showerOrigin.x",
     "body.setLocalPosition(bx+2.62,quilt.y",
-    "const makeSofaSeat=(instanceId=null,romanticSlot=null)=>",
+    "const makeSofaSeat=(instanceId=null,romanticSlot=null,options)=>",
+    "return purchasedSeatSurface(game.world,instanceId,options);",
     "livingSofaSeat=makeSofaSeat(alexSeatInstanceId,alexSeatSlot)",
     "miraSupport=miraSeatInstanceId?makeSofaSeat(miraSeatInstanceId,miraSeatSlot):null"
   ])assert.ok(scene.includes(phrase),phrase);

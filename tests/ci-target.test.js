@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {planChanges,checkNodeSelection} from '../scripts/ci-target.mjs';
+import {planChanges,planAffectedChanges,checkNodeSelection} from '../scripts/ci-target.mjs';
 
 test('documentation-only change does not spend Node or browser runtime',()=>{
   assert.deepEqual(planChanges(['README.md','docs/notes.md']).tests,[]);
@@ -369,4 +369,49 @@ test('R2: entire Node suite is never automatic, even when risk routing selects e
  assert.throws(()=>checkNodeSelection(all,all,'true'),/explicit owner-approved/);
  assert.equal(checkNodeSelection(all,all,true).full,true);
  assert.equal(checkNodeSelection([],[]).full,false);
+});
+
+test('copper cookware byte and deploy changes select one exact asset contract',()=>{
+ for(const file of [
+  'assets/props/copper-pot-a1-f8886e25.glb','assets/props/copper-spoon-a1-73510947.glb',
+  'assets/props/copper-cookware.NOTICE.txt','.github/workflows/pages.yml','sw.js','index.html'
+ ])assert.ok(planChanges([file]).tests.includes('tests/copper-cookware.test.js'),file);
+ assert.equal(planChanges(['assets/props/chef-knife-a2-b7ca78a3.glb']).tests.includes('tests/copper-cookware.test.js'),false);
+});
+
+test('modern source geometry and its read-only QA select the exact contact contract',()=>{
+ for(const file of ['assets/furniture/meshy-room-v2/kitchen_stove.glb','assets/furniture/meshy-room-v2/thumbnails/stove.modern.b2-1234abcd.png','tests/modern-stove-contact-geometry.mjs','tests/modern-stove-thumbnail.py'])
+  assert.ok(planChanges([file]).tests.includes('tests/modern-stove-contact.test.js'),file);
+ assert.equal(planChanges(['assets/furniture/meshy-room-v2/kitchen_sink_cabinet.glb']).tests.includes('tests/modern-stove-contact.test.js'),false);
+});
+
+test('B2.3 exact stone bytes, identity and QA select contact and V2/V3 contracts',()=>{
+ for(const file of [
+  'assets/furniture/meshy-room-v3/prep.stone.q-a1-6d5ea218.glb',
+  'assets/furniture/meshy-room-v3/prep.stone.q-a1-6d5ea218.NOTICE.txt',
+  'assets/furniture/meshy-room-v3/thumbnails/prep.stone.q-a1-6d5ea218.png',
+  'assets/furniture/meshy-room-v3/manifest.json','src/meshy-room-v3-data.js','src/prep-worktop-profile.mjs',
+  'tests/prep-stone-contact.test.js','tests/prep-oak-b1-browser-setup.py',
+  'tests/prep-worktop-browser.py','tests/prep-worktop-observer.mjs',
+  '.github/workflows/pages.yml','sw.js','index.html'
+ ]){
+  const plan=planAffectedChanges([file]);
+  assert.ok(plan.tests.includes('tests/prep-stone-contact.test.js'),file);
+  assert.ok(plan.tests.includes('tests/meshy-v2-integration.test.js'),file);
+  assert.ok(plan.tests.includes('tests/meshy-v3-integration.test.js'),file);
+  if(file.startsWith('assets/'))assert.equal(plan.browser,true,file);
+ }
+ for(const file of ['assets/furniture/meshy-room-v2/kitchen_sink_cabinet.glb','assets/furniture/meshy-room-v3/unrelated.glb'])
+  assert.equal(planAffectedChanges([file]).tests.includes('tests/prep-stone-contact.test.js'),false,file);
+});
+
+test('B2.3 fitted target and held-state contracts stay affected by either live helper',()=>{
+ for(const file of ['src/prep-board-visual.mjs','src/prep-worktop-profile.mjs','src/a5-kitchen-motion.mjs','tests/fitted-prep-routing.test.js'])
+  assert.ok(planAffectedChanges([file]).tests.includes('tests/fitted-prep-routing.test.js'),file);
+});
+
+test('B2.4 farm geometry and workspace select exact contact, wash and dish settlement tests',()=>{
+ for(const path of ['src/wash-workspace.mjs','src/a5-kitchen-motion.mjs','assets/furniture/meshy-room-v2/sink.farm.q-a1-72ded944.glb','assets/furniture/meshy-room-v2/sink.farm.q-a1-72ded944.NOTICE.txt','assets/furniture/meshy-room-v2/thumbnails/sink.farm.q-a1-72ded944.png','tests/wash-retail-browser.py']){
+  const plan=planAffectedChanges([path]);for(const test of ['tests/wash-workspace.test.js','tests/sink-farm-contact.test.js','tests/life-dish-r1.test.js','tests/f4g-kitchen.test.js','tests/native-cooking-base.test.js'])assert.ok(plan.tests.includes(test),path+' '+test);
+ }
 });

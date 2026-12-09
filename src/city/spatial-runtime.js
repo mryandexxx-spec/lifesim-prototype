@@ -210,7 +210,10 @@ export function tickNativeSpatialResident(root,id,actor,minutes){
  * neighbor's local X/Z with the home actor's local X/Z. */
 export function outsidePeersClearForHome(root,id,from,to){
  const s=spatialContext(root);if(!s)return true;
- const place={kind:'lot',lotId:spatialHomeLotId(s)},a=cityPoint(s,place,from),b=cityPoint(s,place,to);
+ // Native approaches may carry seat/resource metadata. The strict spatial
+ // codec owns positions only; project their coordinates without altering
+ // the original plan or relaxing finite/bounds/collision validation.
+ const place={kind:'lot',lotId:spatialHomeLotId(s)},a=cityPoint(s,place,{x:from?.x,z:from?.z}),b=cityPoint(s,place,{x:to?.x,z:to?.z});
  if(!a||!b)return false;
  return Object.entries(actors(root)).every(([peer,p])=>{
   if(peer===id||residentAtHome(root,peer)||!physicalPeer(root,peer,p))return true;

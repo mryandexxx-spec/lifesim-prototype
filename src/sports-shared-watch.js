@@ -55,10 +55,10 @@ function safeMemory(raw,root){
  return {matchId:raw.matchId,seasonId:raw.seasonId,
    tvId:raw.tvId,at:raw.at,watchedMinutes:raw.watchedMinutes,...pairFields(ids)};
 }
-function sessionEvidence(root,addressed=false,now=root.minutes){
+function sessionEvidence(root,addressed=false,now=root.minutes,{allowPaused=false}={}){
  const s=addressed?root?.additionalSocial:root?.socialAction,plan=addressed?liveAddressedTv(root):liveSharedTv(root);
  const ids=addressed?pairOf(root,[s?.initiator,s?.partner]):LEGACY_PAIR;
- if(!plan||s?.automatic===true||s?.phase!=='using'||root?.paused||
+ if(!plan||s?.automatic===true||s?.phase!=='using'||root?.paused&&!allowPaused||
    root?.phoneCalls?.active||
    !ids||ids.some(id=>!residentAtHome(root,id)||residentUnavailableForHome(root,id)||!poolResident(root,id))||
    (addressed&&ids.some(id=>poolResident(root,id)?.action||pendingActions(root.actionQueues,id).length))||
@@ -79,7 +79,11 @@ export function restoreSportsSharedWatch(raw,root){
    seen.add(memoryKey(safe));state.memories.push(safe);
  }
  state.memories=bounded(state.memories);
- const a=raw.active,e=sessionEvidence(root,Boolean(a?.pairIds));
+ // Independent households address even Alex/Mira through additionalSocial;
+ // absence of pairIds is the existing legacy-pair encoding, not an owner tag.
+ // A paused restore retains validated progress. Live observation still uses
+ // the default pause fence and can never accrue viewing credit while paused.
+ const a=raw.active,e=sessionEvidence(root,Boolean(a?.pairIds)||isIndependentSoloHousehold(root),root.minutes,{allowPaused:true});
  if(!e||!record(a)||!fixtureId(a.matchId)||
    !validNumber(a.watchedMinutes)||a.watchedMinutes>=SPORTS_SHARED_MINUTES||
    !validNumber(a.startedAt)||Math.abs(a.startedAt-e.startedAt)>.002||

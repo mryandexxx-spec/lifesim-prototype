@@ -283,4 +283,3 @@ test('CAS-01.3 game boot/write paths are fail-closed on load errors',()=>{
   assert.match(cas,/profile\(\{type:'admit',id\}\)/);
   assert.match(cas,/profile\(\{type:'delete-draft',id,confirmed:true\}\)/);
 });
-

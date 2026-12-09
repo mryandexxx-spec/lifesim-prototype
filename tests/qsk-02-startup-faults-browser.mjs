@@ -21,15 +21,18 @@ const browser=await chromium.launch({headless:true,args:[
   '--enable-unsafe-swiftshader','--disable-dev-shm-usage'
 ]});
 const findings=[];
-const makeContext=async({width,height,raw=JSON.stringify(seed)})=>{
+const makeContext=async({width,height,raw=JSON.stringify(seed),observeInvalid=false})=>{
   const context=await browser.newContext({
     viewport:{width,height},deviceScaleFactor:1,isMobile:true,hasTouch:true,
     serviceWorkers:'block'
   });
-  await context.addInitScript(({key,raw,tour})=>{
+  await context.addInitScript(({key,raw,tour,observeInvalid})=>{
     if(localStorage.getItem(key)===null)localStorage.setItem(key,raw);
     localStorage.setItem(tour,'done');
-  },{key:SAVE_KEY,raw,tour:UI_TOUR_STORAGE_KEY});
+    // Setup precedes the observer in this one script; ordering multiple
+    // addInitScript callbacks must not decide whether seeding is counted.
+    if(observeInvalid){const set=Storage.prototype.setItem;window.__qskInvalidWrites=0;Storage.prototype.setItem=function(k,v){if(this===localStorage&&(k===key||k===key+'.population-v1'))window.__qskInvalidWrites++;return set.call(this,k,v);};}
+  },{key:SAVE_KEY,raw,tour:UI_TOUR_STORAGE_KEY,observeInvalid});
   return context;
 };
 const documentState=page=>page.evaluate(async()=>{
@@ -149,20 +152,21 @@ try{
     await failed.close();
   }
 
-  // A corrupted/future save remains EXACTLY intact; no fallback session may
-  // overwrite it, even though a playable temporary world is rendered.
+  // The current native owner fails closed into recovery for a future save.
+  // No temporary playable household or writer may replace its authority.
   const raw='{"version":99,"privatePayload":{"must":"survive"}}';
-  const context=await makeContext({width:390,height:844,raw});
+  const context=await makeContext({width:390,height:844,raw,observeInvalid:true});
   const page=await context.newPage();
+  const recovery=async()=>{await page.locator('#city-recovery-export').waitFor({state:'visible',timeout:60000});assert.ok(await page.locator('#loading.city-recovery-host').isVisible());assert.match(await page.locator('#city-recovery-title').innerText(),/Восстановление сохранения/);assert.equal(await page.evaluate(()=>__qskInvalidWrites),0,'unsupported authority must never write');assert.equal(await page.evaluate(key=>localStorage.getItem(key+'.population-v1'),SAVE_KEY),null,'no substituted City checkpoint');};
   await page.goto(base,{waitUntil:'domcontentloaded'});
-  await waitReady(page);
+  await recovery();
   assert.equal(await page.evaluate(key=>localStorage.getItem(key),SAVE_KEY),raw);
   await page.reload({waitUntil:'domcontentloaded'});
-  await waitReady(page);
+  await recovery();
   assert.equal(await page.evaluate(key=>localStorage.getItem(key),SAVE_KEY),raw);
   await page.screenshot({path:dir+'/protected-invalid-save.png'});
   findings.push({scenario:'unsupported-save-locked',viewport:'390x844',
-    originalBytesPreserved:true,afterReload:true});
+    originalBytesPreserved:true,afterReload:true,recoveryVisible:true,writes:0,temporaryWorld:false});
   await context.close();
   console.log('QSK-02 fault matrix PASS:',JSON.stringify(findings));
 }finally{

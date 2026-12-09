@@ -1,5 +1,20 @@
 import {MESHY_SOFA_CLIP} from './meshy-sofa-pose.js';
 /** Pure, engine-independent Meshy appearance policy. Never mutates simulation/save. */
+
+// Legacy PlayCanvas 2.24.1 adapter: play() removes evaluator clips but can
+// retain an interrupted transition's previous-state list. A subsequent
+// crossfade then looks up a removed clip and corrupts the AnimController.
+// Reset through the layer API, settle its zero-duration transition with one
+// positive micro-step, then restore exact t=0. No simulation clock or
+// authored animation/rig changes. Called only on an immediate clip switch.
+export function playLegacyClipImmediately(layer,clip){
+  layer.reset();
+  layer.play(clip);
+  layer.update(1e-6);
+  layer.activeStateCurrentTime=0;
+  layer.update(0);
+}
+
 export const MESHY_ASSET_URL = './assets/characters/meshy-casual-v1.glb';
 // Audited from the GLB POSITION accessor, NOT the dynamically animated skinned AABB.
 // The 0.7b runtime bound can vary with the loaded pose and shrink Alex on Safari.
@@ -127,7 +142,7 @@ export function canShowMeshy({
   fridgeBusy = false, fridgeReady = false, readingReady = false, musicBusy = false, musicReady = false, outdoorReady = false, kitchenReady = false, paintingReady = false, bedReady = false,
   showerReady = false, toiletBusy = false, toiletReady = false
 } = {}) {
-  const eligible=actionId===null||actionId==='sofa'||
+  const eligible=actionId===null||actionId==='sofa'||actionId==='tv'||
     ['lamp','mirror','dresser','wardrobe','cook','prep','wash'].includes(actionId)||
     (actionId==='music'&&(!musicBusy||musicReady))||
     (actionId==='hobby'&&readingReady)||

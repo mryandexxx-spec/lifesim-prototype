@@ -45,7 +45,7 @@ test('real game pointermove moves shop preview only, not camera; 2-finger orbit 
    dialogueNeedsDecision:()=>false,game:{},gesturePoint:e=>e,
    canvas:{clientHeight:750},view,oneFingerMode:'pan',shopPlacing:true,
    shopPose:initial,shopSwipeRawPose:null,shopManualPose:false,
-   dragShopPlacement,snapFurnitureCoordinate,
+   supportDraftAt:(_pos,_yaw,floor)=>floor,dragShopPlacement,snapFurnitureCoordinate,
    renders:0,viewChanges:0,renderMarket(){},setView(){},
    cancelPendingGrab(){},moveEditorDrag(){},
    performance:{now:()=>100}

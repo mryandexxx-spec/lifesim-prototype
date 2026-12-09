@@ -7,7 +7,8 @@ test('A5 G2 transport reuses native action, actual furniture and existing shared
  assert.match(s,/import\('\.\.\/a5-preview\/world-g2-runtime-phase\.mjs\?mob=2e-recovery1-skin1'\)/);
  assert.match(s,/action\.phase==='using'&&\['sofa','seat'\]\.includes\(action\.id\)\?action\.targetInstanceId:null/);
  assert.match(s,/diningStage==='eating'\?action\.diningSeatInstanceId:null/);
- assert.match(s,/makeSofaSeat\(target\)/);
+ assert.match(s,/makeSofaSeat\(target,null,\{casContact:true\}\)/);
+ assert.match(s,/return purchasedSeatSurface\(game\.world,instanceId,options\);/);
  assert.match(s,/outdoorBenchSurface\(game\.world,target\)/);
  // Only free dry travel may supply an interpolated position. Authored
  // furniture/contact, wet and special poses must retain the native pose.

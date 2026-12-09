@@ -133,8 +133,11 @@ test('H5a: Safari artwork pick, brush, cached imports and Pages deploy are conne
   const game=text('../src/game.js'),alex=text('../src/meshy-visual.js'),
     mira=text('../src/meshy-mira-visual.js'),
     yml=text('../.github/workflows/pages.yml'),html=text('../index.html');
-  assert.match(game,/easelPaintingPose\(game\.world,game\.action\?\.targetInstanceId,game\.position\)/);
-  assert.match(game,/easelPaintingPose\(game\.world,game\.otherSim\.action\?\.targetInstanceId,game\.otherSim\.position\)/);
+  assert.match(game,/const alexActor=sceneActor\('alex'\),miraActor=sceneActor\('mira'\)/);
+  assert.match(game,/const alexAction=alexActor\?\.action\?\?null,miraAction=miraActor\?\.action\?\?null/);
+  assert.match(game,/const alexPosition=residentRenderPoint\(game,'alex',alexActor\?\.position\)\?\?display,miraPosition=residentRenderPoint\(game,'mira',miraActor\?\.position\)\?\?miraDisplay/);
+  assert.match(game,/easelPaintingPose\(game\.world,alexAction\?\.targetInstanceId,alexPosition\)/);
+  assert.match(game,/easelPaintingPose\(game\.world,miraAction\?\.targetInstanceId,miraPosition\)/);
   assert.match(game,/H5a artwork \/ /);
   assert.match(game,/H5a preserved brush stroke/);
   assert.match(game,/kind:'artwork'/);

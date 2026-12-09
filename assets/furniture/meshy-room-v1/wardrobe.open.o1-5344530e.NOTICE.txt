@@ -1,0 +1,11 @@
+"Open Closet System" by vinish.dev (https://vinish.dev/free-3d-models/), CC BY 4.0.
+https://creativecommons.org/licenses/by/4.0/
+Source catalogue: https://vinish.dev/free-3d-models/wardrobes-and-dressers
+Original GLB SHA256: 8942330c6f7e3529c48861e32a36ffcb608045f0bffcc8752ee53bfab9459a61
+Modified for LifeSim: mobile geometry simplification; original wood maps retained;
+colours merged into vertex-colour PBR groups; uniform metric fit and orientation;
+whole model moved 10 cm forward inside its unchanged gameplay footprint;
+source cream box moved down one shelf, hollowed and fitted with visible bar pulls;
+folded stacks moved up one shelf; box becomes an independent native moving part.
+This CC BY notice applies to this identified furniture and its derived thumbnail,
+not to LifeSim code or unrelated game assets. No endorsement implied.

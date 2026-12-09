@@ -1,0 +1,10 @@
+LifeSim sink.steel Q-S1 — static derived asset
+Source: Quaternius, Kitchen_Sink.obj / Kitchen_Sink.mtl, Ultimate Home Interior.
+https://quaternius.com/packs/ultimatehomeinterior.html
+License of source: CC0 1.0 Universal; https://creativecommons.org/publicdomain/zero/1.0/
+Source OBJ SHA256 d51fb26de77342c0b38465942fd51e34d5ae6c0e8344c8d92dd4ea3fc0c42655
+Source MTL SHA256 dd7fa2ce2b9aba11c07259a17a0760086670a3232cba763b2357591a45b40a87
+License.txt SHA256 83d8959f9fc56353ed571fbe2dc52e4bcd64508e2399501cd45ac2ce3df0bf8c
+Derived through Q-A1 SHA256 72ded944669c15f70a64624b0820805766f4a0e83f08fe03e9660d426478aae8; static support/basin and cabinet geometry retained, new slate/quartz/satin steel finish and faucet height increased 45% above fixed mount, normals recomputed. Source faces retained. No textures, external dependency, skin or animation.
+Derived GLB SHA256 2348a4ee9a11007dca5cced777c45a8c1565609e34082edbbbc0100e8cd08694.
+This notice does not assign a license to LifeSim code.

@@ -1,0 +1,6 @@
+LifeSim adapted copper stove (B2.1 A2 candidate)
+Source: tevy Electric Cooker v2, LOD0 — https://tevy.dev/models/cooker
+Source license: CC0-1.0 — https://creativecommons.org/publicdomain/zero/1.0/
+Source SHA-256: 02e160d2b302fbdebe82785c16115b988574222690afbfabd0ea2aab0a0a45d9
+Adaptations: offline decoding, texture downsampling, native scene transforms, copper tint and opaque oven glass. Original source and original LifeSim stove retained.
+This notice applies only to the named asset, not the LifeSim code.

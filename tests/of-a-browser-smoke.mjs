@@ -61,18 +61,51 @@ for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
  const b=await engine.launch(name==='chromium'?{headless:true,args:['--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']}:{headless:true});
  try{for(const [width,height] of [[390,844],[320,568]]){
  const ctx=await b.newContext({viewport:{width,height},deviceScaleFactor:1,isMobile:true,hasTouch:true});
- await ctx.addInitScript(({key,tour,seed})=>{if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(seed));localStorage.setItem(tour,'done');},{key:SAVE_KEY,tour:UI_TOUR_STORAGE_KEY,seed});
+ await ctx.addInitScript(({key,tour,seed})=>{
+  if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(seed));localStorage.setItem(tour,'done');
+  // Reinstalled on every document, including a real native cutover reload.
+  document.addEventListener('DOMContentLoaded',async()=>{
+   try{const {Application}=await import('playcanvas');window.__ofANativeMeshRead=ids=>{
+    if(window.__LifeSimWorldReadQA?.status().ready!==true)return false;
+    const root=Application.getApplication()?.root;if(!root)return false;
+    const rows=[];for(const [sku,id] of Object.entries(ids)){
+     const node=root.findByName('F2 purchased / '+id),pivot=node?.findByName('Meshy furniture '+sku);if(!pivot)return false;
+     const p=pivot.getLocalPosition();rows.push({sku,enabled:pivot.enabled,meshes:pivot.findComponents('render').reduce((n,c)=>n+c.meshInstances.length,0),offset:[p.x,p.y,p.z],nodeY:node.getPosition().y});
+    }
+    return JSON.stringify({rows,url:location.href,documentTimeOrigin:performance.timeOrigin});
+   };
+   window.__ofANativeOverlayRead=ids=>{
+    if(window.__LifeSimWorldReadQA?.status().ready!==true)return false;
+    const root=Application.getApplication()?.root;if(!root)return false;
+    const node=sku=>root.findByName('F2 purchased / '+ids[sku]),mirror=node('mirror.oval')?.findByName('F4E mirror highlight'),bulb=node('floorlamp.arc')?.findByName('F4E lamp bulb'),second=node('sconce.leaf')?.findByName('C3 mounted bulb second');
+    return Boolean(mirror&&bulb&&second&&Math.abs(mirror.getLocalPosition().z+.068)<.001&&Math.abs(bulb.getLocalScale().x-.12)<.001);
+   };}catch(error){window.__ofAReadError=String(error?.stack||error);}
+  },{once:true});
+ },{key:SAVE_KEY,tour:UI_TOUR_STORAGE_KEY,seed});
  const page=await ctx.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('crash',()=>errors.push('crash'));
- const inspect=async()=>{await page.waitForFunction(async ids=>{const {Application}=await import('playcanvas');const root=Application.getApplication()?.root;return root&&Object.entries(ids).every(([sku,id])=>!!root.findByName('F2 purchased / '+id)?.findByName('Meshy furniture '+sku));},ids,{timeout:100000});const result=await page.evaluate(async ids=>{const {Application}=await import('playcanvas');const root=Application.getApplication().root;return Object.entries(ids).map(([sku,id])=>{const node=root.findByName('F2 purchased / '+id);const pivot=node.findByName('Meshy furniture '+sku);const p=pivot.getLocalPosition();return {sku,enabled:pivot.enabled,meshes:pivot.findComponents('render').reduce((n,c)=>n+c.meshInstances.length,0),offset:[p.x,p.y,p.z],nodeY:node.getPosition().y};});},ids);for(const v of result){assert.ok(v.enabled&&v.meshes>0,v.sku);assert.deepEqual(v.offset,[0,0,0]);if(v.sku==='sconce.leaf')assert.ok(v.nodeY>1.5);}assert.equal((await page.evaluate(()=>window.__LifeSimMeshyFurnitureStats())).failures,0);};
- await page.goto('http://127.0.0.1:8765/?furniture=qa',{waitUntil:'domcontentloaded'});await page.locator('#loading').waitFor({state:'hidden',timeout:100000});await inspect();
- await page.waitForFunction(async ids=>{const {Application}=await import('playcanvas');const root=Application.getApplication().root;const node=sku=>root.findByName('F2 purchased / '+ids[sku]);const mirror=node('mirror.oval')?.findByName('F4E mirror highlight');const bulb=node('floorlamp.arc')?.findByName('F4E lamp bulb');const second=node('sconce.leaf')?.findByName('C3 mounted bulb second');return mirror&&bulb&&second&&Math.abs(mirror.getLocalPosition().z+.068)<.001&&Math.abs(bulb.getLocalScale().x-.12)<.001;},ids,{timeout:20000});
+ const inspect=async()=>{
+  // One completed native document supplies both readiness and all mesh
+  // observations. City cutover may reload between separate browser calls.
+  // Playwright1.56.1 polls truthiness before awaiting a Promise. An
+  // async false predicate can therefore fulfill false on its first call.
+  // Keep the predicate synchronous and return one serializable witness.
+  const handle=await page.waitForFunction(ids=>window.__ofANativeMeshRead?.(ids)||false,ids,{timeout:100000});
+  const value=await handle.jsonValue();await handle.dispose();
+  assert.equal(typeof value,'string','native mesh witness type: '+typeof value+' / '+JSON.stringify(value));
+  const witness=JSON.parse(value),result=witness.rows;assert.ok(Array.isArray(result));assert.equal(result.length,Object.keys(ids).length);
+  console.log('OF_A_NATIVE_DOCUMENT_WITNESS',JSON.stringify({engine:name,viewport:width,url:witness.url,timeOrigin:witness.documentTimeOrigin,count:result.length}));
+  for(const v of result){assert.ok(v.enabled&&v.meshes>0,v.sku);assert.deepEqual(v.offset,[0,0,0]);if(v.sku==='sconce.leaf')assert.ok(v.nodeY>1.5);}
+  assert.equal((await page.evaluate(()=>window.__LifeSimMeshyFurnitureStats())).failures,0);
+ };
+ await page.goto('http://127.0.0.1:8765/?furniture=qa&world-read=qa',{waitUntil:'domcontentloaded'});await page.locator('#loading').waitFor({state:'hidden',timeout:100000});await inspect();
+ await page.waitForFunction(ids=>window.__ofANativeOverlayRead?.(ids)===true,ids,{timeout:20000});
  writeFileSync('artifacts/of-a/'+name+'-'+width+'-world.png',await renderedFrame(page));await page.screenshot({path:'artifacts/of-a/'+name+'-'+width+'-home.png'});
  if(width===390){for(const e of OF_INTERIOR_ENTRIES){const png=await renderedFrame(page,{id:ids[e.sku],bounds:e.boundsBlender});writeFileSync('artifacts/of-a/'+name+'-detail-'+e.sku+'.png',png);console.log(name,'isolated actual game render',e.sku);}}console.log(name,width,'all 20 GLB attachments and mount verified');
  await page.locator('#home-open').tap();await page.locator('#home-furnish').tap();
  await page.locator('[data-parcel-action="group:shop"]').tap();
  await page.locator('#furnish-shop').waitFor({state:'visible'});
  assert.equal(await page.locator('#parcel-editor').getAttribute('data-stage'),'list');
- for(const e of OF_INTERIOR_ENTRIES){const img=page.locator('#furnish-stock button[data-item-id="'+e.sku+'"] img.furnish-meshy-thumb');assert.equal(await img.count(),1,e.sku);assert.ok((await img.getAttribute('src')).endsWith('/of-r2/thumbnails/'+e.sku+'.png'),e.sku);await img.evaluate(n=>{n.loading='eager'});await img.evaluate(n=>new Promise((resolve,reject)=>{if(n.complete)return n.naturalWidth?resolve():reject(Error('empty thumbnail'));n.addEventListener('load',resolve,{once:true});n.addEventListener('error',()=>reject(Error('bad thumbnail')),{once:true});}));}
+ for(const e of OF_INTERIOR_ENTRIES){const img=page.locator('#furnish-stock button[data-item-id="'+e.sku+'"] img.furnish-meshy-thumb');assert.equal(await img.count(),1,e.sku);assert.ok((await img.getAttribute('src')).endsWith(e.sku==='dresser.arch'?'/meshy-room-v1/thumbnails/dresser.arch.g-d1-9dcd0ab8.png':'/of-r2/thumbnails/'+e.sku+'.png'),e.sku);await img.evaluate(n=>{n.loading='eager'});await img.evaluate(n=>new Promise((resolve,reject)=>{if(n.complete)return n.naturalWidth?resolve():reject(Error('empty thumbnail'));n.addEventListener('load',resolve,{once:true});n.addEventListener('error',()=>reject(Error('bad thumbnail')),{once:true});}));}
  await renderedFrame(page);await page.screenshot({path:'artifacts/of-a/'+name+'-'+width+'-shop.png'});
  await page.reload({waitUntil:'domcontentloaded'});await page.locator('#loading').waitFor({state:'hidden',timeout:100000});await inspect();
  const saved=await page.evaluate(key=>JSON.parse(localStorage.getItem(key)),SAVE_KEY);assert.equal(saved.version,1);for(const [sku,id] of Object.entries(ids)){const item=saved.world.furniture.instances.find(x=>x.instanceId===id);assert.equal(item?.itemDefinitionId,sku);assert.equal(item.purchasePriceCredits,FURNITURE_PRODUCT_BY_ID[sku].price);}assert.deepEqual(errors,[]);await ctx.close();console.log(name,width,'20 real native GLB pivots, thumbnail and save reload PASS');

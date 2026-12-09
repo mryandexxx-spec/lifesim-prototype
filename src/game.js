@@ -109,6 +109,10 @@ import {ROOF_STYLES,ROOF_MATERIALS,ROOF_PITCHES,ROOF_EAVES,
 import {FURNITURE_CATALOG,ORIGINAL_FURNITURE,LEGACY_FURNITURE_IDS,
   instanceRect,furnitureRenderOrigin,rotateLocal} from './furniture-catalog.js';
 import {proposeFurnitureMove} from './furniture-layout.js';
+import {furnitureSupportModel,supportAncestors,placeableObstacle,validateSupportHeight} from './furniture-attachments.js';
+import {placeableFor} from './furniture-placeables.js';
+import {supportSurfacesFor} from './furniture-support-surfaces.js';
+import {supportPlacementAtRay,turnSupportPlacement,surfacePlacementCandidates} from './furniture-support-picking.js';
 import {isWindowPanel,quoteWindowMount,windowMountPose,validateWindowMounts,windowMountVisible} from './window-mount.js';
 import {F1_MOVEABLE_PREFABS,createFurnitureEditor,canMoveFurniture,
   snapFurnitureCoordinate,furnitureFloorPoint} from './furniture-editor.js';
@@ -119,7 +123,11 @@ import {HOBBY_ACTIVITIES,HOBBY_SKILLS,HOBBY_CONTENT,READING_ACTIVITY_ID,READING_
 import {skillProfileRows} from './skill-presentation.js';
 import {musicMovementFrame} from './music-movement.js';
 import {createA5CarePresentation} from './a5-care-presentation.mjs';
-import {kitchenMotionFrame} from './a5-kitchen-motion.mjs';
+import {kitchenMotionFrame,attachCopperPot,syncCopperPot,hasFittedCookware,nativeStandingKitchenPrefab} from './a5-kitchen-motion.mjs';
+import {washProfileForSku,settledWashDisplayPose} from './wash-workspace.mjs';
+import {hasFittedPrep,attachPrepBoard,syncPrepBoard,PREP_BOARD,prepBoardReceipt} from './prep-board-visual.mjs';
+import {attachPrepBowl,syncPrepBowl,prepBowlReceipt} from './prep-bowl-visual.mjs';
+import {attachPrepIngredients,syncPrepIngredients,prepIngredientsReceipt} from './prep-ingredients-visual.mjs';
 import {A5_MOTION_CLIPS,a5WorldMotion,createA5DryTravel,standingSocialYaw} from './a5-world-motion-policy.mjs';
 import {createPaintSurface} from './painted-canvas.js';
 import {PAINT_ACTIVITY_ID,PAINT_CONTENT_IDS,PAINT_SUBJECTS,PAINT_SKILL_ID,PAINT_COMPOSITION_SHAPES,canPaintContent,
@@ -151,8 +159,10 @@ import {quoteOwnedPlacement,findOwnedPlacement} from './furniture-owned-preview.
 import {furnitureProduct,FURNITURE_APPEARANCES,FURNITURE_SHOP_TYPES,
   PROCEDURAL_NEW_PREFABS,PROCEDURAL_DEFAULT_SKU} from './furniture-products.js';
 import {proceduralFurnitureModel} from './furniture-procedural-library.js';
-import {createMeshyFurnitureVisual,CAS_FOLDED_BEDDING} from './meshy-furniture-visual.js';
-import {meshyStarterFurnitureSku,meshyFurnitureDisplaySku,meshyFurnitureThumbnailUrl} from './meshy-furniture-policy.js';
+import {createMeshyFurnitureVisual,markFurnitureOverlay,CAS_FOLDED_BEDDING} from './meshy-furniture-visual.js';
+import {meshyStarterFurnitureSku,meshyFurnitureDisplaySku,meshyFurnitureThumbnailUrl,meshyFurnitureSpec} from './meshy-furniture-policy.js';
+import {storageInspectionState} from './storage-contact.mjs';
+import {createStorageReachPreview} from './storage-reach-preview.mjs';
 import {ofInteriorDiningPlateY,ofInteriorOverlay} from './of-interior-assets.js';
 import {createOutdoorVegetationVisual} from './of-vegetation-visual.js?v=pf-12';
 import {createGardenVisual} from './of-garden-visual.js';
@@ -225,8 +235,8 @@ import {BED_SLOTS,BED_LAYOUT} from './bed-layout.js';
 import {TV_WATCH_POSE,tvScreenFrame} from './tv-interaction.js';
 import {sportsTvFrame,paintSportsTv,sportsWatchOpportunity} from './sports-tv.js';
 import {sportsAutoIntent,recordSportsAutoStart} from './sports-autonomy.js';
-import {chooseTvSofa,tvSofaView} from './tv-seating.js';
-import {planSharedTv,liveSharedTv,liveAddressedTv} from './tv-together.js';
+import {chooseTvSofa,tvSofaView,restoredTvSeat} from './tv-seating.js?v=tv-recovery1';
+import {planSharedTv,liveSharedTv,liveAddressedTv,restoredSharedTvSeat,sharedTvStandingPose} from './tv-together.js';
 import {planPairedHobby,livePairedHobby,liveAddressedPairedHobby} from './paired-hobby.js';
 import {createBedTransition,advanceBedTransition,bedTransitionPose,bedBeddingPose} from './bed-transition.js';
 import {FRIDGE_LAYOUT,FRIDGE_FACING_YAW,fridgeActionFrame,carriedFridgePortion,closeFridgeDoor,mealRouteMetersPerSecond} from './fridge-interaction.js';
@@ -2443,9 +2453,10 @@ function executeOrdinaryStop(gate,token,surface){
  const nextKeys=new Set(biographyFactKeys(game));
  savedBiographyKeys=nextKeys;
  refresh();
- toast('Текущее действие остановлено по твоей команде',{record:false});
+ const releasing=getActor(game,id)?.action===action&&['dresser','wardrobe'].includes(action.id);
+ toast(releasing?'Закрываем мебель и отпускаем ручку':'Текущее действие остановлено по твоей команде',{record:false});
  if(surface==='queue'){
-  $('queue-feedback').textContent=residentDisplayName(game,id)+': текущее действие остановлено';
+  $('queue-feedback').textContent=residentDisplayName(game,id)+(releasing?': закрываем мебель и отпускаем ручку':': текущее действие остановлено');
   $('queue-'+id)?.focus({preventScroll:true});
  }else $('cas-details-close')?.focus({preventScroll:true});
  return true;
@@ -4042,8 +4053,9 @@ async function boot() {
   // Meshy is a visual override only: original action, collision, price and saves stay canonical.
   // ?furniture=legacy restores ALL procedural furniture for Safari diagnosis.
   const furnitureVisualMode=new URLSearchParams(window.location.search).get('furniture');
+  let refreshSupportVisibility=()=>{};
   const meshyFurniture=createMeshyFurnitureVisual({pc,app,
-    enabled:furnitureVisualMode!=='legacy'});
+    enabled:furnitureVisualMode!=='legacy',onReady:()=>refreshSupportVisibility()});
   if(furnitureVisualMode==='qa')window.__LifeSimMeshyFurnitureStats=meshyFurniture.stats;
   const applyItemAppearance=(node,itemDefinitionId)=>{
     const style=FURNITURE_APPEARANCES[furnitureProduct(itemDefinitionId)?.appearanceId];
@@ -4115,6 +4127,23 @@ async function boot() {
       poolSize:dirtyDishNodes.length
     });
   const decorNodes=new Map();
+  const storageReachPreview=createStorageReachPreview(pc,{measure:furnitureVisualMode==='qa'});
+  const storageRigFor=id=>id==='alex'?meshyAlex.storageRig:id==='mira'?meshyMira.storageRig:a5World?.storageRig?.(id);
+  const storageGraspProfile=(id,action)=>{
+    if(!storageReachPreview.allowsSourcePose(id))return null;
+    if(action?.phase!=='using'||!['dresser','wardrobe'].includes(action.id))return null;
+    const item=resolveActionFurniture(game.world,action.id,action.targetInstanceId);
+    const profile=item&&meshyFurnitureSpec(item.itemDefinitionId)?.articulation;
+    return profile?.parts.some(p=>p.handles?.some(h=>h.status==='grasp-preview'||h.status==='grasp-qualified'))?profile:null;
+  };
+  if(furnitureVisualMode==='qa'){
+    window.__LifeSimStorageContactQA=id=>meshyFurniture.fixtureContactFrame(decorNodes.get(id));
+    window.__LifeSimStorageReachQA=id=>storageReachPreview.receipt(id);
+    window.__LifeSimStorageTimingsQA=reset=>storageReachPreview.timings(reset);
+    window.__LifeSimStorageBonesQA=id=>storageReachPreview.observe(storageRigFor(id));
+  }
+  if(furnitureVisualMode==='qa')window.__LifeSimFurnitureVisualQA=()=>Object.fromEntries(
+    [...decorNodes].map(([id,node])=>[id,meshyFurniture.presentationStatus(node)]).filter(([,state])=>state));
   if(typeof window!=='undefined'&&window.location?.search?.includes('fandom-r2-b=qa'))
     window.__LifeSimFanDecorStats=()=>game.world.furniture.instances
       .filter(i=>['fanflag','fanstand'].includes(i.prefabId)&&i.location==='home')
@@ -4163,8 +4192,14 @@ async function boot() {
     if(!templateOnly)
       meshyFurniture.attach(node,meshyStarterFurnitureSku(prefabId));
   };
+  let supportDisplayWorld=null;
   const updateDecorNodes=(previewId=null,previewPose=null)=>{
     const items=game.world.furniture.instances;
+    const supportView=previewId&&previewPose
+      ?furnitureSupportModel.preview(game.world.furniture,previewId,previewPose)
+      :furnitureSupportModel.resolve(game.world.furniture);
+    supportDisplayWorld=supportView.ok?supportView.world:game.world.furniture;
+    const visibleItems=new Map(supportDisplayWorld.instances.map(i=>[i.instanceId,i]));
     for(const item of items){
       if(decorNodes.has(item.instanceId))continue;
       const template=decorTemplates.get(item.prefabId);
@@ -4175,6 +4210,7 @@ async function boot() {
         PROCEDURAL_DEFAULT_SKU[item.prefabId]);
       if(item.prefabId==='easel'){
         const canvas=primitive('box','H5 paint surface',0,1.37,-.166,.76,.96,.01,M.cream,node);
+        markFurnitureOverlay(canvas,'paint-canvas');
         canvas.enabled=false;
         easelPaint.set(node,createPaintSurface(pc,app.graphicsDevice,canvas));
       }
@@ -4192,7 +4228,7 @@ async function boot() {
         glow.addComponent('render',{type:'sphere',
           material:mat('#ffdb94',{emissive:1.1})});
         glow.setLocalScale(.20,.16,.20);
-        light.addChild(glow);node.addChild(light);
+        light.addChild(glow);node.addChild(markFurnitureOverlay(light));
         light.light.enabled=false;glow.enabled=false;
       }
       // C3: one cached, shadow-free warm light per actual mounted paid fixture.
@@ -4205,7 +4241,7 @@ async function boot() {
         const bulb=new pc.Entity('C3 mounted bulb');
         bulb.addComponent('render',{type:'sphere',material:mat('#fff4d0',{emissive:1.1})});
         bulb.setLocalScale(.11,.11,.11);
-        light.addChild(bulb);node.addChild(light);
+        light.addChild(bulb);node.addChild(markFurnitureOverlay(light));
         if(item.itemDefinitionId==='sconce.leaf'){
           const second=bulb.clone();second.name='C3 mounted bulb second';
           light.addChild(second);second.enabled=false;
@@ -4217,30 +4253,34 @@ async function boot() {
         const pot=new pc.Entity('F4G cooking pot');
         pot.addComponent('render',{type:'cylinder',material:mat('#796f68')});
         pot.setLocalPosition(0,1.075,-.09);
-        pot.setLocalScale(.51,.18,.47);node.addChild(pot);pot.enabled=false;
+        pot.setLocalScale(.51,.18,.47);node.addChild(markFurnitureOverlay(pot));pot.enabled=false;
+        if(hasFittedCookware(item.itemDefinitionId)&&furnitureVisualMode!=='legacy')attachCopperPot(pc,app,node,pot,markFurnitureOverlay);
         for(let i=0;i<3;i++){
           const steam=new pc.Entity('F4G cooking steam '+i);
           steam.addComponent('render',{type:'sphere',material:mat('#e8f4ee',{opacity:.50})});
           steam.setLocalScale(.09+i*.025,.18+i*.02,.09+i*.025);
           steam.setLocalPosition((i-1)*.12,1.32+i*.13,-.10);
-          node.addChild(steam);steam.enabled=false;
+          node.addChild(markFurnitureOverlay(steam));steam.enabled=false;
         }
         const spoon=new pc.Entity('F4G stirring spoon');
         spoon.addComponent('render',{type:'box',material:mat('#bd8b54')});
         spoon.setLocalScale(.035,.40,.04);spoon.setLocalPosition(.14,1.27,-.05);
-        node.addChild(spoon);spoon.enabled=false;
+        node.addChild(markFurnitureOverlay(spoon));spoon.enabled=false;
       }
       if(item.prefabId==='prep'){
+        if(hasFittedPrep(item.itemDefinitionId)&&furnitureVisualMode!=='legacy')attachPrepBoard(pc,app,node,markFurnitureOverlay);
         const chopped=new pc.Entity('F4G chopped ingredients');
         chopped.addComponent('render',{type:'sphere',material:mat('#91ae67')});
         chopped.setLocalScale(.36,.095,.25);
-        chopped.setLocalPosition(-.17,1.0,-.12);
-        node.addChild(chopped);chopped.enabled=false;
+        if(hasFittedPrep(item.itemDefinitionId))chopped.setLocalPosition(-.17,.9925,-.27);else chopped.setLocalPosition(-.17,1.0,-.12);
+        node.addChild(markFurnitureOverlay(chopped));chopped.enabled=false;
+        if(hasFittedPrep(item.itemDefinitionId)&&furnitureVisualMode!=='legacy')attachPrepIngredients(pc,app,node,chopped,markFurnitureOverlay);
         const prepBowl=new pc.Entity('F4G prep bowl');
         prepBowl.addComponent('render',{type:'cylinder',material:mat('#e6dfcb')});
         prepBowl.setLocalScale(.27,.10,.27);
-        prepBowl.setLocalPosition(.26,1.035,-.21);
-        node.addChild(prepBowl);prepBowl.enabled=false;
+        if(hasFittedPrep(item.itemDefinitionId))prepBowl.setLocalPosition(.26,.995,-.21);else prepBowl.setLocalPosition(.26,1.035,-.21);
+        node.addChild(markFurnitureOverlay(prepBowl));prepBowl.enabled=false;
+        if(hasFittedPrep(item.itemDefinitionId)&&furnitureVisualMode!=='legacy')attachPrepBowl(pc,app,node,prepBowl,markFurnitureOverlay);
       }
       if(item.prefabId==='mirror'){
         const glint=new pc.Entity('F4E mirror highlight');
@@ -4248,7 +4288,7 @@ async function boot() {
           material:mat('#fff6d7',{emissive:.42,opacity:.55})});
         glint.setLocalPosition(0,1.36,-.16);
         glint.setLocalScale(.13,.32,.026);
-        node.addChild(glint);glint.enabled=false;
+        node.addChild(markFurnitureOverlay(glint));glint.enabled=false;
       }
       app.root.addChild(node);
       meshyFurniture.attach(node,meshyFurnitureDisplaySku(item.itemDefinitionId)||
@@ -4262,10 +4302,11 @@ async function boot() {
         else node.enabled=false;
         continue;
       }
+      const current=visibleItems.get(instanceId)||item;
       const previewing=instanceId===previewId&&!!previewPose;
-      node.enabled=item.location==='home'||previewing;
+      node.enabled=current.location==='home'||previewing;
       if(!node.enabled)continue;
-      const pose=previewing?previewPose:item;
+      const pose=supportView.ok?supportView.poses.get(instanceId):(previewing?previewPose:item);
       if(isWindowPanel(item.itemDefinitionId)){
         const q=previewing?quoteWindowMount(game.world.construction,game.world.furniture,item.itemDefinitionId,pose,item.instanceId):null;
         const windowPose=previewing?(q?.ok?q.pose:null):windowMountPose(game.world.construction,item.itemDefinitionId,item.mount);
@@ -4282,10 +4323,21 @@ async function boot() {
           previewing?mount:item.mount):null;
       // Invalid preview pose never teleports back to the saved wall mount.
       // A missing anchor is displayed at the finger-selected draft pose.
-      node.setPosition(mounted?.x??pose.x,mounted?.y??0,mounted?.z??pose.z);
+      node.setPosition(mounted?.x??pose.x,mounted?.y??pose.y??0,mounted?.z??pose.z);
       node.setEulerAngles(0,-(mounted?.yaw??pose.yaw),0);
     }
     refreshSofaSeat();
+    refreshSupportVisibility();
+  };
+  refreshSupportVisibility=()=>{
+    const world=supportDisplayWorld||game.world.furniture;
+    for(const item of world.instances){
+      if(!item.support)continue;
+      const node=decorNodes.get(item.instanceId);if(!node)continue;
+      node.enabled=item.location==='home'&&[...supportAncestors(world,item.instanceId)].every(id=>{
+        const parent=decorNodes.get(id);return !!parent&&meshyFurniture.hasModel(parent);
+      });
+    }
   };
   const primitive = (type,name,x,y,z,sx,sy,sz,material,parent=app.root) => {
     const entity = new pc.Entity(name);
@@ -5328,7 +5380,7 @@ async function boot() {
   box('fridge interior',3.43,1.46,-2.247,1.03,.85,.045,M.blue);
   box('fridge interior shelf',3.43,1.25,-2.18,1.02,.045,.11,M.cream);
   fridgeFood=ball('fridge portion on shelf',3.24,1.38,-2.22,.20,.18,.20,M.yellow);
-  fridgeFood.enabled=false;
+  markFurnitureOverlay(fridgeFood);fridgeFood.enabled=false;
   // A real right-side hinge opens away from the resident at left approach.
   fridgeHinge = new pc.Entity('Fridge door hinge');
   decorDrawing.node.addChild(fridgeHinge);
@@ -5378,7 +5430,7 @@ async function boot() {
     // R5b original tiny tabletop arrangement, parented to the real table.
     // Template clones follow purchased furniture, rotations, storage and sales.
     const dateSet=new pc.Entity('R5b romantic tableware');
-    decorDrawing.node.addChild(dateSet);
+    decorDrawing.node.addChild(markFurnitureOverlay(dateSet));
     dateSet.enabled=false;
     const candleGlow=mat('#ffd39c',{emissive:.65});
     const bouquet=mat('#d17f93');
@@ -5410,7 +5462,7 @@ async function boot() {
     touchBox('tv','tv glass',3.42,1.35,.36,.045,.89,1.44,M.slate);
     // Cheap original broadcast colours, no copyrighted footage or heavy video.
     const program=box('tv program',3.386,1.35,.36,.025,.77,1.26,M.mint);
-    program.enabled=false;
+    markFurnitureOverlay(program,'tv-screen');program.enabled=false;
     box('tv stand',3.67,.80,.37,.35,.12,.28,M.black);
   });
 
@@ -5432,7 +5484,7 @@ async function boot() {
   // The full character rig is still hidden while privacy is active; this is
   // visual decoration, never a translucent renderer or a simulated censor.
   showerPrivacy=new pc.Entity('Floating mosaic shower privacy');
-  decorDrawing.node.addChild(showerPrivacy);
+  decorDrawing.node.addChild(markFurnitureOverlay(showerPrivacy));
   showerPrivacy.setLocalPosition(SHOWER_LAYOUT.interior.x-decorDrawing.origin.x,
     0,SHOWER_LAYOUT.interior.z-decorDrawing.origin.z);
   const veilWidth=SHOWER_LAYOUT.privacyWidth*.89;
@@ -5461,7 +5513,7 @@ async function boot() {
   cylinder('toilet ceramic opening',TOILET_LAYOUT.interior.x,.54,
     TOILET_LAYOUT.interior.z-.06,.50,.02,.47,M.blue);
   toiletPrivacy=new pc.Entity('Original opaque toilet privacy mosaic');
-  decorDrawing.node.addChild(toiletPrivacy);
+  decorDrawing.node.addChild(markFurnitureOverlay(toiletPrivacy));
   toiletPrivacy.setLocalPosition(TOILET_LAYOUT.interior.x-decorDrawing.origin.x,
     0,TOILET_LAYOUT.interior.z-decorDrawing.origin.z);
   cylinder('toilet privacy shell',0,1.18,0,
@@ -5535,10 +5587,10 @@ async function boot() {
   // Furniture publishes its own physical seat dimensions/placement.
   // Future armchairs and couch variants register the same metadata and
   // reuse this controller: no per-sofa adjustments of the avatar's Y.
-  const makeSofaSeat=(instanceId=null,romanticSlot=null)=>{
+  const makeSofaSeat=(instanceId=null,romanticSlot=null,options)=>{
     // The same skinned-seat contact solver now handles single-seat furniture.
     if(purchasedSeatPrefab(game.world,instanceId))
-      return purchasedSeatSurface(game.world,instanceId);
+      return purchasedSeatSurface(game.world,instanceId,options);
     const center=furniturePoint(game.world,'sofa',
       {x:SOFA_LAYOUT.x,z:SOFA_LAYOUT.z},instanceId);
     const instance=furnitureInstance(game.world,'sofa',instanceId);
@@ -5598,7 +5650,11 @@ async function boot() {
   };
   updatePhoneProps(careerPhone.isOpen()?game.selectedSim:null);
   const animationStates={alex:createAnimationState(),mira:createAnimationState()};
-  const sofaStates={alex:createSofaTransition(),mira:createSofaTransition()};
+  const initialLegacySofaState=id=>{
+    const restored=restoredTvSeat(game.world,getActor(game,id)?.action)||restoredSharedTvSeat(game,id);
+    return restored?{progress:restored.progress}:createSofaTransition();
+  };
+  const sofaStates={alex:initialLegacySofaState('alex'),mira:initialLegacySofaState('mira')};
   const benchVisualTargets={alex:null,mira:null};
   if(furnitureVisualMode==='qa')window.__LifeSimOutdoorSeatQA=(id='alex')=>({progress:sofaStates[id].progress,target:benchVisualTargets[id],action:getActor(game,id).action?.id,position:{...(id==='alex'?display:miraDisplay)}});
   // F4F.1: entirely cosmetic chair draw-out. Keep the selected table/seat
@@ -5731,7 +5787,7 @@ async function boot() {
     const seatId=diningSeat||readingSeat||tvSeat||(action.phase==='using'&&['sofa','seat'].includes(action.id)?action.targetInstanceId:null);
     const benchSeat=action.phase==='using'&&action.id==='bench'?action.targetInstanceId:null;
     const target=benchSeat||seatId;
-    const seat=target?(target.startsWith('out-')?outdoorBenchSurface(game.world,target):makeSofaSeat(target)):null;
+    const seat=target?(target.startsWith('out-')?outdoorBenchSurface(game.world,target):makeSofaSeat(target,null,{casContact:true})):null;
     const contact=seat?{seat,targetId:target,elapsed:action.elapsed,duration:ACTIONS[action.id]?.duration,mixamoSeat:!diningSeat&&!readingSeat&&['sofa','seat','bench','tv'].includes(action.id)?action.id:null}:null;
     if(contact&&readingSeat){
       const stage=readingStage(action),step=action.readingStepElapsed??0;
@@ -5781,6 +5837,9 @@ async function boot() {
       }
       const actor=getActor(game,id);
       let motion=a5WorldMotion(game,id,actor);
+      const sharedStand=sharedTvStandingPose(game,id);
+      if(sharedStand)motion={clip:A5_MOTION_CLIPS.idle,yaw:sharedStand.yaw};
+      if(motion&&storageGraspProfile(id,actor?.action))motion={...motion,clip:A5_MOTION_CLIPS.idle,storageContact:true};
       if(!casCarePresentation.has(id))casCarePresentation.set(id,createA5CarePresentation());
       const care=casCarePresentation.get(id).sample(game.world,actor?.action,dt,paused);
       if(care){
@@ -5977,14 +6036,33 @@ async function boot() {
   }
   game.otherSim.position=nearestWalkable(game.otherSim.position,game.world);
   }
-  // A saved swim may be restored while the simulation is paused. Seed the
-  // real render roots from the pure authoritative wet pose immediately: when
+  // Restore saved swim and native fitted kitchen poses even on pause. Seed
+  // the real render roots from their existing authoritative pose: when
   // frameAnimDt=0 the display spring intentionally cannot move at all.
   // An absent original rig has only an invisible render transform. Never
   // synthesize a resident/needs/queue or use a different person's position.
   const legacyRigPose=id=>{
+    const tv=restoredTvSeat(game.world,getActor(game,id)?.action)||restoredSharedTvSeat(game,id);
+    if(tv)return {...tv.pose,roll:0};
+    const sharedStand=sharedTvStandingPose(game,id);
+    if(sharedStand)return {...sharedStand,roll:0};
+    const savedPainter=getActor(game,id);
+    if(savedPainter?.action?.id==='paint'&&savedPainter.action.phase==='using'){
+      const pose=easelPaintingPose(game.world,savedPainter.action.targetInstanceId,savedPainter.position);
+      if(pose)return pose;
+    }
     const actor=sceneActor(id),swim=poolSwimVisualFrame(game.world,actor?.action);
     if(swim)return {...swim,roll:0};
+    const kitchen=residentAtHome(game,id)?kitchenMotionFrame(game.world,actor):null;
+    if(kitchen?.kind==='cook'&&hasFittedCookware(kitchen.frame?.sku)){
+      const pose=furniturePose(game.world,'stove',ACTOR_POSES.cook,actor.action.targetInstanceId);
+      if(pose)return {...pose,roll:0};
+    }
+    const standing=nativeStandingKitchenPrefab(kitchen);
+    if(standing){
+      const pose=furniturePose(game.world,standing,ACTOR_POSES[kitchen.kind],kitchen.frame.targetId);
+      if(pose)return {...pose,roll:0};
+    }
     const p=residentRenderPoint(game,id,actor?.position);
     return {x:p?.x??0,y:p&&residentAtHome(game,id)?lotActorHeight(game.world,p):0,z:p?.z??0,yaw:0,pitch:0,roll:0};
   };
@@ -6671,7 +6749,7 @@ async function boot() {
     facing=0;gait=0;miraFacing=0;miraGait=0;fridgeOpen=0;
     for(const id of HOUSEHOLD_IDS){fridgeLeaving[id]=false;fridgeWasUsing[id]=false;}
     for(const id of HOUSEHOLD_IDS){
-      sofaStates[id]=createSofaTransition();
+      sofaStates[id]=initialLegacySofaState(id);
       diningVisual[id]=null;
       sofaVisualTargets[id]=null;
       romanticSofaSlots[id]=null;
@@ -7328,6 +7406,8 @@ async function boot() {
     lockedInstanceIds:lockedFurnitureIds(!allowQueuedReposition),
     construction:game.world.construction,
     outdoors:game.world.outdoors,
+    readySupportInstanceIds:[...decorNodes].filter(([,node])=>node.enabled&&meshyFurniture.hasModel(node)).map(([id])=>id),
+    ceilingY:BUILD_WALL_HEIGHTS[game.world.construction?.wallHeightClass||'normal'].value,
     residents:residentSceneOccupants(game).map(({x,z})=>({x,z}))
   });
   const editorLabel=instanceId=>{
@@ -7361,6 +7441,7 @@ async function boot() {
       'unreachable-tv':'Нельзя подойти к экрану этого телевизора · выбери другое место',
       'unreachable-music':'К музыкальному центру не подойти · поверни его или освободи проход',
       'unreachable-seat':'К предмету нельзя подойти · освободи место спереди',
+      'kitchen-floor-support':'Перед кухонным предметом нужен пол на одном уровне · поверни или передвинь его',
       'unreachable-utility':'К этой мебели нельзя подойти · освободи место перед ней',
       'insufficient-credits':'Недостаточно пробных кредитов',
       'full-household':'Слишком много предметов',
@@ -7374,6 +7455,12 @@ async function boot() {
       'not-stored':'Предмет не на складе',
       'duplicate-id':'Конфликт идентификатора покупки',
       'wallet-limit':'Переполнение кошелька'
+      ,'invalid-support-graph':'Опора изменилась · выбери поверхность снова'
+      ,'support-fit-or-clearance':'Предмет не помещается или мешает взаимодействию'
+      ,'support-not-ready':'Дождись загрузки опорного предмета'
+      ,'support-cycle':'Предмет нельзя поставить на себя или на свою композицию'
+      ,'support-ceiling':'Композиция не помещается по высоте'
+      ,'save-failed':'Не удалось сохранить · расстановка и деньги не изменены'
     };
     return messages[reason]||'Не удалось разместить мебель безопасно';
   };
@@ -7396,7 +7483,7 @@ async function boot() {
     if(!item)return;
     const quote=ownedQuote();
     const changed=stage.kind==='restore'||item.x!==stage.pose.x||
-      item.z!==stage.pose.z||item.yaw!==stage.pose.yaw;
+      item.z!==stage.pose.z||item.yaw!==stage.pose.yaw||JSON.stringify(item.support??null)!==JSON.stringify(stage.pose.support??null);
     const canConfirm=!!quote?.ok&&changed;
     $('furnish-owned-name').textContent=(stage.kind==='restore'?'Со склада · ':'Перестановка · ')+
       editorLabel(stage.instanceId);
@@ -7410,7 +7497,8 @@ async function boot() {
     $('furnish-owned-turn').disabled=isWindowPanel(item.itemDefinitionId);
     const installed=quote?.ok&&isWindowPanel(item.itemDefinitionId)?quote.world.instances.find(i=>i.instanceId===item.instanceId):null;
     const rect=instanceRect(installed||stage.pose,FURNITURE_CATALOG[item.prefabId].footprint);
-    furnitureGhost.setPosition((rect.minX+rect.maxX)/2,.075,(rect.minZ+rect.maxZ)/2);
+    const frame=furnitureSupportModel.preview(game.world.furniture,stage.instanceId,stage.pose);
+    furnitureGhost.setPosition((rect.minX+rect.maxX)/2,(frame.ok?frame.poses.get(stage.instanceId).y:0)+.075,(rect.minZ+rect.maxZ)/2);
     furnitureGhost.setLocalScale(Math.max(.15,rect.maxX-rect.minX),.038,
       Math.max(.15,rect.maxZ-rect.minZ));
     furnitureGhost.render.material=canConfirm?ghostValid:ghostInvalid;
@@ -7436,7 +7524,7 @@ async function boot() {
       kind!=='restore'||item.location!=='storage'))return false;
     const initial=kind==='restore'
       ?findOwnedPlacement(game.world.furniture,game.shop,kind,id,editorContext())
-      :{x:item.x,z:item.z,yaw:item.yaw};
+      :{x:item.x,z:item.z,yaw:item.yaw,...(item.support?{support:{...item.support}}:{})};
     ownedPlacement={kind,instanceId:id,pose:initial||
       {x:item.x,z:item.z,yaw:item.yaw}};
     ownedSwipeRawPose=null;
@@ -7640,7 +7728,9 @@ async function boot() {
       }
       shopPreviewEntity.enabled=!!shopPose;
       if(shopPose){
-        shopPreviewEntity.setPosition(shopPose.x,0,shopPose.z);
+        const previewId='preview-prop-1',child={instanceId:previewId,prefabId:shopSelected,itemDefinitionId:shopSelectedItemId,location:'home',x:shopPose.x,z:shopPose.z,yaw:shopPose.yaw};
+        const frame=furnitureSupportModel.preview({...game.world.furniture,instances:[...game.world.furniture.instances,child]},previewId,shopPose);
+        shopPreviewEntity.setPosition(shopPose.x,frame.ok?frame.poses.get(previewId).y:0,shopPose.z);
         shopPreviewEntity.setEulerAngles(0,-shopPose.yaw,0);
       }
     }
@@ -7943,7 +8033,7 @@ async function boot() {
   $('furnish-warehouse-toggle').addEventListener('click',()=>setEditorView(warehouseOpen?'edit':'warehouse'));
   $('furnish-preview-turn').addEventListener('click',()=>{
     if(!shopOpen||!shopPlacing||!shopPose)return;
-    shopPose={...shopPose,yaw:(shopPose.yaw+90)%360};
+    shopPose=turnSupportPlacement(shopPose);
     shopSwipeRawPose=null;shopManualPose=true;renderMarket();
   });
   $('furnish-preview-auto').addEventListener('click',()=>{
@@ -8073,8 +8163,7 @@ async function boot() {
   });
   $('furnish-owned-turn').addEventListener('click',()=>{
     if(!ownedPlacement)return;
-    ownedPlacement.pose={...ownedPlacement.pose,
-      yaw:(ownedPlacement.pose.yaw+90)%360};
+    ownedPlacement.pose=turnSupportPlacement(ownedPlacement.pose);
     ownedSwipeRawPose=null;renderOwnedPlacement();
   });
   $('furnish-owned-auto').addEventListener('click',()=>{
@@ -8091,7 +8180,7 @@ async function boot() {
     const source=editorItem(stage.instanceId);
     if(!quote?.ok){editorFeedback(editorMessage(quote?.reason),true);return;}
     if(stage.kind==='move'){
-      if(source.x===stage.pose.x&&source.z===stage.pose.z&&source.yaw===stage.pose.yaw)return;
+      if(source.x===stage.pose.x&&source.z===stage.pose.z&&source.yaw===stage.pose.yaw&&JSON.stringify(source.support??null)===JSON.stringify(stage.pose.support??null))return;
       // The editor is the existing source of truth for reversible movement.
       if(!commitFurniture(stage.instanceId,stage.pose))return;
       ownedPlacement=null;ownedSwipeRawPose=null;syncWindowPlacementWalls();renderFurnitureSelection();
@@ -8105,7 +8194,9 @@ async function boot() {
   const commitFurniture=(instanceId,pose)=>{
     if(!editSession||!furnishMode)return false;
     if(!currentFurnitureEconomy()){editorFeedback('Баланс или участок изменились. Открой редактор заново.',true);return false;}
-    const result=editSession.commit(instanceId,pose,editorContext(true));
+    const result=editSession.commit(instanceId,pose,editorContext(true),{beforeCommit:world=>{
+      return persistFurnitureEconomy({world,shop:game.shop},{ok:true,shop:game.shop,financialHistory:game.financialHistory});
+    }});
     if(!result.ok){
       editorFeedback(editorMessage(result.reason),true);
       updateDecorNodes();renderFurnitureSelection();return false;
@@ -8150,7 +8241,7 @@ async function boot() {
     const item=editorItem(editSelectedId);
     if(!furnishMode||!canMoveFurniture(item))return;
     if(beginOwnedPlacement('move',item.instanceId)){
-      ownedPlacement.pose={...ownedPlacement.pose,yaw:(ownedPlacement.pose.yaw+90)%360};
+      ownedPlacement.pose=turnSupportPlacement(ownedPlacement.pose);
       renderOwnedPlacement();
     }
   });
@@ -8189,6 +8280,7 @@ async function boot() {
     if(!furnitureLotEdit)return;
     editSession=createFurnitureEditor(game.world.furniture,game.shop);
     editSession.setValidator(furniture=>{
+      const supportGuard=validateSupportHeight(furniture,editorContext().ceilingY);if(!supportGuard.ok)return supportGuard;
       const guard=validateWindowMounts(game.world.construction,furniture);
       return guard.ok?protectPoolFromWorldEdit(game,{furniture}):guard;
     });
@@ -8332,6 +8424,8 @@ async function boot() {
     if(!guard.ok)return guard;
     const windowGuard=validateWindowMounts(candidate.world,candidate.furniture||game.world.furniture);
     if(!windowGuard.ok)return windowGuard;
+    const supportGuard=validateSupportHeight(candidate.furniture||game.world.furniture,BUILD_WALL_HEIGHTS[candidate.world.wallHeightClass||'normal'].value);
+    if(!supportGuard.ok)return supportGuard;
     const poolGuard=protectPoolFromWorldEdit(game,{
       construction:candidate.world,furniture:candidate.furniture||game.world.furniture});
     return poolGuard.ok?candidate:poolGuard;
@@ -8812,6 +8906,7 @@ async function boot() {
     if(!buildLotEdit)return;
     buildSession=createHouseholdConstructionEditor(game.world.construction,game.world.furniture);
     buildSession.setValidator((construction,furniture)=>{
+      const supportGuard=validateSupportHeight(furniture,BUILD_WALL_HEIGHTS[construction.wallHeightClass||'normal'].value);if(!supportGuard.ok)return supportGuard;
       const guard=validateWindowMounts(construction,furniture);
       return guard.ok?protectPoolFromWorldEdit(game,{construction,furniture}):guard;
     });
@@ -9014,6 +9109,12 @@ async function boot() {
     const {near,far}=furnitureRay(pos);
     return furnitureFloorPoint(near,far);
   };
+  const supportDraftAt=(pos,yaw,fallback,source=null)=>{
+    const item=source||(ownedPlacement?editorItem(ownedPlacement.instanceId):
+      {prefabId:shopSelected,itemDefinitionId:shopSelectedItemId});
+    const {near,far}=furnitureRay(pos);
+    return supportPlacementAtRay(game.world.furniture,item,near,far,yaw,item?.instanceId)||fallback;
+  };
   // Use the camera's own visible focus instead of a nullable screen ray.
   // A ray missing the floor used to disable the 3D preview after Buy on Safari.
   const moveShopPreviewToCamera=(force=false)=>{
@@ -9027,17 +9128,19 @@ async function boot() {
   };
   const editorFurnitureAt=pos=>{
     const {near,far}=furnitureRay(pos);
+    const supported=furnitureSupportModel.resolve(game.world.furniture);
     const boxes=game.world.furniture.instances.filter(item=>item.location==='home')
       .map(item=>{
-        const rect=instanceRect(item,FURNITURE_CATALOG[item.prefabId].footprint);
+        const rect=instanceRect(item,placeableObstacle(item)||FURNITURE_CATALOG[item.prefabId].footprint);
         const height={armchair:1.85,chair:1.65,diningtable:.95,floorlamp:2.1,
           rug:.09,dresser:1.17,mirror:2.17,sculpture:1.95,wardrobe:2.62,
           table:.63,nightstand:1.49,tv:2.0,plant:1.87,
           bed:1.40,counter:2.50,fridge:2.2,sofa:1.3,shower:2.75,toilet:1.45,easel:2.02,
         bookcase:2.05,music:1.2}[item.prefabId]||2;
+        const boxes=item.support&&supported.ok?supported.volumes.get(item.instanceId):null;
         return {kind:'object',id:item.instanceId,bounds:{
-          min:{x:rect.minX,y:0,z:rect.minZ},
-          max:{x:rect.maxX,y:height,z:rect.maxZ}
+          min:{x:rect.minX,y:boxes?.length?Math.min(...boxes.map(b=>b.min[1])):0,z:rect.minZ},
+          max:{x:rect.maxX,y:boxes?.length?Math.max(...boxes.map(b=>b.max[1])):height,z:rect.maxZ}
         }};
       });
     return pickWorldRayTarget(near,far,boxes)?.id||null;
@@ -9081,8 +9184,8 @@ async function boot() {
     editDrag.lastPoint=gesturePoint(event);
     const pt=editorFloorAt(gesturePoint(event));
     if(!pt)return true;
-    const pose={x:snapFurnitureCoordinate(pt.x+editDrag.offsetX),
-      z:snapFurnitureCoordinate(pt.z+editDrag.offsetZ),yaw:editDrag.pose.yaw};
+    const pose=supportDraftAt(gesturePoint(event),editDrag.pose.yaw,{x:snapFurnitureCoordinate(pt.x+editDrag.offsetX),
+      z:snapFurnitureCoordinate(pt.z+editDrag.offsetZ),yaw:editDrag.pose.yaw},editorItem(editDrag.instanceId));
     if(pose.x===editDrag.pose.x&&pose.z===editDrag.pose.z)return true;
     editDrag.pose=pose;
     if(ownedPlacement?.instanceId===editDrag.instanceId)ownedPlacement.pose=pose;
@@ -9930,7 +10033,7 @@ async function boot() {
   }
   function idleParcel(){
     const p=parcel;
-    p.stage='browse';p.group=null;p.selected=null;p.first=null;p.tool=null;p.options=false;p.message='';p.flowerBatch=null;
+    p.stage='browse';p.group=null;p.selected=null;p.first=null;p.tool=null;p.options=false;p.message='';p.flowerBatch=null;p.supportPicker=false;
     if(outdoorMode)clearOutdoorPending(true);
     if(buildMode){clearBuildPending();setBuildTool('camera');}
     if(furnishMode){setEditorView('edit');chooseFurniture(null);}
@@ -10104,6 +10207,16 @@ async function boot() {
         m.actions.push(primary('apply',buying?'Купить':ownedPlacement?.kind==='restore'?'Поставить':'Сохранить',
           $(buying?'furnish-buy':'furnish-owned-confirm').disabled));
         m.choices=[command('auto','Найти место')];
+        const placed=buying?{prefabId:listing?.prefabId,itemDefinitionId:listing?.itemId}:editorItem(ownedPlacement?.instanceId);
+        if(placeableFor(placed)){
+          if(p.supportPicker){
+            const ready=new Set(editorContext().readySupportInstanceIds);
+            m.choices=game.world.furniture.instances.filter(i=>i.instanceId!==placed?.instanceId&&ready.has(i.instanceId))
+              .flatMap(i=>supportSurfacesFor(i).map(s=>command('surface:'+i.instanceId+'/'+s.id,editorLabel(i.instanceId),'Поставить сверху')));
+            if(!m.choices.length)m.hint='Подходящие поверхности пока недоступны. Можно поставить предмет на пол.';
+            m.choices.push(command('supports','Назад к размещению'));
+          }else m.choices.push(command('supports','На поверхность'));
+        }
       }
     }
     tray.render(m);
@@ -10182,6 +10295,8 @@ async function boot() {
     if(!step.ok){fail(step.reason);return;}
     const windowGuard=validateWindowMounts(step.world.construction||game.world.construction,step.world.furniture||game.world.furniture);
     if(!windowGuard.ok){fail(windowGuard.reason);return;}
+    const supportGuard=validateSupportHeight(step.world.furniture||game.world.furniture,BUILD_WALL_HEIGHTS[(step.world.construction||game.world.construction).wallHeightClass||'normal'].value);
+    if(!supportGuard.ok){fail(supportGuard.reason);return;}
     if(step.poolChange){
       // Only the canonical pool editor may change basin/fixture topology.
       const outdoors=step.world.outdoors;
@@ -10291,6 +10406,16 @@ async function boot() {
     else if(action==='turn'){
       p.message='';$(outdoorMode?(poolMode()?'pool-fixture-rotate':'outdoor-feature-rotate'):
         shopPlacing?'furnish-preview-turn':'furnish-owned-turn').click();
+    }else if(action==='supports'&&furnishMode&&p.stage==='draft')p.supportPicker=!p.supportPicker;
+    else if(verb==='surface'&&furnishMode&&p.stage==='draft'){
+      const [parentId,surfaceId]=value.split('/'),yaw=shopPlacing?shopPose?.yaw??0:ownedPlacement?.pose?.yaw??0;
+      const placed=shopPlacing?{prefabId:shopSelected,itemDefinitionId:shopSelectedItemId}:editorItem(ownedPlacement?.instanceId);
+      const candidates=surfacePlacementCandidates(game.world.furniture,parentId,surfaceId,yaw,placed);
+      const quote=pose=>shopPlacing?buyMarketItem(game.world.furniture,game.shop,shopSelectedItemId,pose,editorContext()):quoteOwnedPlacement(game.world.furniture,game.shop,ownedPlacement.kind,ownedPlacement.instanceId,pose,editorContext());
+      const pose=candidates.find(pose=>quote(pose).ok)||candidates[0];
+      if(pose){if(shopPlacing){shopPose=pose;shopManualPose=true;renderMarket();}
+        else if(ownedPlacement){ownedPlacement.pose=pose;renderOwnedPlacement();}}
+      p.supportPicker=false;p.message='';
     }else if(action==='auto')$(shopPlacing?'furnish-preview-auto':'furnish-owned-auto').click();
     else if(action==='apply'){
       p.message='';
@@ -10309,7 +10434,7 @@ async function boot() {
               (batch.placed<batch.requested?' · остаток не оплачен':'');
           }
         }else{idleParcel();p.message=message;}
-      }
+      }else if(furnishMode)p.message=$('furnish-feedback').textContent;
     }else if(action==='undo'||action==='redo'){
       navigateParcelJournal(action==='undo'?-1:1);return;
     }
@@ -10350,9 +10475,9 @@ async function boot() {
         }
       }else{
         const point=editorFloorAt(pos);
-        if(point){const pose={x:snapFurnitureCoordinate(point.x),z:snapFurnitureCoordinate(point.z)};
-          if(shopPlacing){shopPose={...pose,yaw:shopPose?.yaw||0};shopManualPose=true;renderMarket();}
-          else if(ownedPlacement){ownedPlacement.pose={...ownedPlacement.pose,...pose};renderOwnedPlacement();}}
+        if(point){const floor={x:snapFurnitureCoordinate(point.x),z:snapFurnitureCoordinate(point.z)};
+          if(shopPlacing){shopPose=supportDraftAt(pos,shopPose?.yaw||0,{...floor,yaw:shopPose?.yaw||0});shopManualPose=true;renderMarket();}
+          else if(ownedPlacement){ownedPlacement.pose=supportDraftAt(pos,ownedPlacement.pose.yaw,{...floor,yaw:ownedPlacement.pose.yaw});renderOwnedPlacement();}}
       }
     }else if(p.stage==='browse'||p.stage==='selected'){
       const target=worldTargetAt(pos);
@@ -10542,9 +10667,9 @@ async function boot() {
       shopSwipeRawPose=dragShopPlacement(view,shopSwipeRawPose||shopPose,
         dx,dy,canvas.clientHeight,'lot');
       if(shopSwipeRawPose){
-        const pose={x:snapFurnitureCoordinate(shopSwipeRawPose.x),
-          z:snapFurnitureCoordinate(shopSwipeRawPose.z),yaw:shopPose.yaw};
-        if(pose.x!==shopPose.x||pose.z!==shopPose.z){
+        const pose=supportDraftAt(gesturePoint(event),shopPose.yaw,{x:snapFurnitureCoordinate(shopSwipeRawPose.x),
+          z:snapFurnitureCoordinate(shopSwipeRawPose.z),yaw:shopPose.yaw});
+        if(pose.x!==shopPose.x||pose.z!==shopPose.z||JSON.stringify(pose.support??null)!==JSON.stringify(shopPose.support??null)){
           shopPose=pose;shopManualPose=true;renderMarket();
         }
       }
@@ -10555,10 +10680,10 @@ async function boot() {
       ownedSwipeRawPose=dragShopPlacement(view,ownedSwipeRawPose||ownedPlacement.pose,
         dx,dy,canvas.clientHeight,'lot');
       if(ownedSwipeRawPose){
-        const pose={x:snapFurnitureCoordinate(ownedSwipeRawPose.x),
+        const pose=supportDraftAt(gesturePoint(event),ownedPlacement.pose.yaw,{x:snapFurnitureCoordinate(ownedSwipeRawPose.x),
           z:snapFurnitureCoordinate(ownedSwipeRawPose.z),
-          yaw:ownedPlacement.pose.yaw};
-        if(pose.x!==ownedPlacement.pose.x||pose.z!==ownedPlacement.pose.z){
+          yaw:ownedPlacement.pose.yaw});
+        if(pose.x!==ownedPlacement.pose.x||pose.z!==ownedPlacement.pose.z||JSON.stringify(pose.support??null)!==JSON.stringify(ownedPlacement.pose.support??null)){
           ownedPlacement.pose=pose;renderOwnedPlacement();
         }
       }
@@ -10776,6 +10901,29 @@ async function boot() {
     cameraFocus=null;setView({centerX:item.x,centerY:outdoor?0:.6,centerZ:item.z,yaw,pitch:outdoor?50:36,distance:outdoor?8:6.5});
     return true;
   };
+  if(furnitureVisualMode==='qa')window.__LifeSimPrepIngredientsQA=id=>{
+    const fixture=decorNodes.get(id);return fixture?prepIngredientsReceipt(pc,fixture):null;
+  };
+  if(furnitureVisualMode==='qa')window.__LifeSimPrepBowlQA=id=>{
+    const fixture=decorNodes.get(id);return fixture?prepBowlReceipt(pc,fixture):null;
+  };
+  if(furnitureVisualMode==='qa')window.__LifeSimPrepBoardQA=id=>{
+    const fixture=decorNodes.get(id);return fixture?prepBoardReceipt(pc,fixture):null;
+  };
+  if(furnitureVisualMode==='qa')window.__LifeSimFocusStorageGripQA=(id,yaw,pitch=25,distance=.85)=>{
+    const action=getActor(game,id)?.action,receipt=storageReachPreview.receipt(id);
+    if(action?.phase!=='using'||!receipt?.handle||![yaw,pitch,distance].every(Number.isFinite)||pitch<6||pitch>80||distance<.35||distance>3)return false;
+    const fixture=decorNodes.get(action.targetInstanceId),frame=meshyFurniture.fixtureContactFrame(fixture)?.handles.find(h=>h.id===receipt.handle);
+    if(!frame?.point?.every(Number.isFinite))return false;
+    const [x,y,z]=frame.point;cameraFocus=null;setView({centerX:x,centerY:y,centerZ:z,yaw,pitch,distance});return true;
+  };
+  if(furnitureVisualMode==='qa')window.__LifeSimFocusKnifeQA=(yaw)=>{
+    const grip=window.__PrepLiveContact?.()?.grip;
+    if(!grip?.handleWorld?.every(Number.isFinite))return false;
+    const [x,y,z]=grip.handleWorld;
+    cameraFocus=null;setView({centerX:x,centerY:y,centerZ:z,yaw,pitch:25,distance:.85});
+    return true;
+  };
   let tapCueTimeout=null;
   const confirmWorldTap=pos=>{
     const cue=$('world-tap-cue');
@@ -10816,8 +10964,8 @@ async function boot() {
       if(shopOpen&&shopPlacing&&shopSelected){
         const floor=editorFloorAt(pos);
         if(floor){
-          shopPose={x:snapFurnitureCoordinate(floor.x),z:snapFurnitureCoordinate(floor.z),
-            yaw:shopPose?.yaw??0};
+          shopPose=supportDraftAt(pos,shopPose?.yaw??0,{x:snapFurnitureCoordinate(floor.x),z:snapFurnitureCoordinate(floor.z),
+            yaw:shopPose?.yaw??0});
           shopSwipeRawPose=null;shopManualPose=true;renderMarket();
         }else editorFeedback('Коснись поверхности пола для размещения',true);
         return;
@@ -10825,8 +10973,8 @@ async function boot() {
       if(ownedPlacement){
         const floor=editorFloorAt(pos);
         if(floor){
-          ownedPlacement.pose={x:snapFurnitureCoordinate(floor.x),
-            z:snapFurnitureCoordinate(floor.z),yaw:ownedPlacement.pose.yaw};
+          ownedPlacement.pose=supportDraftAt(pos,ownedPlacement.pose.yaw,{x:snapFurnitureCoordinate(floor.x),
+            z:snapFurnitureCoordinate(floor.z),yaw:ownedPlacement.pose.yaw});
           renderOwnedPlacement();
         }else editorFeedback('Коснись пола или нажми «Найти место»',true);
         return;
@@ -10960,6 +11108,7 @@ async function boot() {
   let vegetationTimer=0;
   app.on('update',dt=>{
     if(studioSuspended||graphicsRestartRequired)return;
+    storageReachPreview.beginFrame();
     const trace=bootReadyToSave&&casFigures.size>0&&!document.hidden&&!buildMode&&!furnishMode&&!outdoorMode;
     const perf=trace?{start:performance.now(),cas:0,simulation:0,quilt:0,quanta:0,quiltUpdates:0}:null;
     sleepPerfFrame=perf;
@@ -11568,7 +11717,7 @@ async function boot() {
       ['alex',alexActor,alexRig,meshyAlex,display],['mira',miraActor,miraRig,meshyMira,miraDisplay]]){
       const present=Boolean(actor);
       if(legacyScenePresence[id]!==present){
-        sofaStates[id]=createSofaTransition();bedStates[id]=createBedTransition();
+        sofaStates[id]=initialLegacySofaState(id);bedStates[id]=createBedTransition();
         showerStates[id]=createShowerTransition();toiletStates[id]=createToiletTransition();
         animationStates[id]=createAnimationState();sofaVisualTargets[id]=null;bedVisualTargets[id]=null;
         benchVisualTargets[id]=null;romanticSofaSlots[id]=null;diningVisual[id]=null;
@@ -11610,7 +11759,7 @@ async function boot() {
     intimacyVeil.classList.toggle('visible',privateFrame.active);
     intimacyVeil.setAttribute('aria-hidden',String(!privateFrame.active));
     $('intimacy-progress').textContent=privateFrame.active
-      ?Math.round(privateFrame.progress*100)+'%':''; 
+      ?Math.round(privateFrame.progress*100)+'%':'';
     const kissAlexFrame={...kissFrame,initiator:game.socialAction?.initiator==='alex'};
     const kissMiraFrame={...kissFrame,initiator:game.socialAction?.initiator==='mira'};
     const pairTargets=hugTargets||kissTargets;
@@ -11755,6 +11904,18 @@ async function boot() {
     gait=alexMotion.phase;
     if(alexMotion.heading!==null&&standingSocialYaw(game,'alex')===null)
       display.yaw=approachAngle(display.yaw,alexMotion.heading,13,frameAnimDt);
+    if(useId==='wash'&&pose&&washProfileForSku(resolveActionFurniture(game.world,'wash',alexAction.targetInstanceId)?.itemDefinitionId)){
+      const settled=settledWashDisplayPose(display,pose);
+      if(settled)Object.assign(display,settled);
+    }
+    // Restore the authoritative target-facing pose on a cold paused hold.
+    if(pose&&alexAction?.phase==='using'&&['dresser','wardrobe'].includes(alexAction.id)){
+      const spec=meshyFurnitureSpec(resolveActionFurniture(game.world,alexAction.id,alexAction.targetInstanceId)?.itemDefinitionId);
+      if(spec?.articulation?.contactCycle){
+        if(!frameActive){Object.assign(display,pose,{roll:0});facing=pose.yaw;}
+        else {const settled=settledWashDisplayPose(display,pose);if(settled)Object.assign(display,settled);}
+      }
+    }
     avatar.setPosition(display.x,display.y,display.z);
     avatar.setEulerAngles(display.pitch,display.yaw,display.roll);
     if(frameActive)effectTime+=dt*householdSpeed.read(game);
@@ -11947,6 +12108,18 @@ async function boot() {
     miraGait=miraMotion.phase;
     if(miraMotion.heading!==null&&standingSocialYaw(game,'mira')===null)
       miraDisplay.yaw=approachAngle(miraDisplay.yaw,miraMotion.heading,13,frameAnimDt);
+    if(miraUseId==='wash'&&miraPose&&washProfileForSku(resolveActionFurniture(game.world,'wash',miraAction.targetInstanceId)?.itemDefinitionId)){
+      const settled=settledWashDisplayPose(miraDisplay,miraPose);
+      if(settled)Object.assign(miraDisplay,settled);
+    }
+    // Restore the authoritative target-facing pose on a cold paused hold.
+    if(miraPose&&miraAction?.phase==='using'&&['dresser','wardrobe'].includes(miraAction.id)){
+      const spec=meshyFurnitureSpec(resolveActionFurniture(game.world,miraAction.id,miraAction.targetInstanceId)?.itemDefinitionId);
+      if(spec?.articulation?.contactCycle){
+        if(!frameActive){Object.assign(miraDisplay,miraPose,{roll:0});miraFacing=miraPose.yaw;}
+        else {const settled=settledWashDisplayPose(miraDisplay,miraPose);if(settled)Object.assign(miraDisplay,settled);}
+      }
+    }
     miraAvatar.setPosition(miraDisplay.x,miraDisplay.y,miraDisplay.z);
     miraAvatar.setEulerAngles(miraDisplay.pitch,miraDisplay.yaw,miraDisplay.roll);
     animationStates.mira=stepAnimation(animationStates.mira,{
@@ -12029,6 +12202,7 @@ async function boot() {
       }:pairedMusic?{phase:'using',activityId:MUSIC_ACTIVITY_ID,
         contentId:'music.calm',elapsed:game.socialAction.elapsed}:null,
       diningFrame:miraDining?{phase:'using',activityId:'dining.meal',elapsed:miraAction.elapsed}:null,
+      storageContact:!!storageGraspProfile('mira',miraAction),
       kitchenFrame:kitchenMotionFrame(game.world,miraActor),
       paintingFrame:miraUseId==='paint'?{phase:'using',elapsed:miraAction?.elapsed||0}:null,
       sofaBusy:sofaStates.mira.progress>0,
@@ -12083,6 +12257,7 @@ async function boot() {
       }:pairedMusic?{phase:'using',activityId:MUSIC_ACTIVITY_ID,
         contentId:'music.calm',elapsed:game.socialAction.elapsed}:null,
       diningFrame:alexDining?{phase:'using',activityId:'dining.meal',elapsed:alexAction.elapsed}:null,
+      storageContact:!!storageGraspProfile('alex',alexAction),
       kitchenFrame:kitchenMotionFrame(game.world,alexActor),
       paintingFrame:useId==='paint'?{phase:'using',elapsed:alexAction?.elapsed||0}:null,
       sofaBusy:sofaStates.alex.progress>0,
@@ -12169,23 +12344,6 @@ async function boot() {
         grill.skewers[i].setLocalEulerAngles(
           actor?Math.sin(actor.action.elapsed*2*Math.PI/3.8+i*2)*22:0,0,0);
     }
-    // V3 compatibility: action-specific authored parts own visible animation.
-    // Keep original procedural geometry for the active easel interaction,
-    // and for occupied new seats until their individual 3D contact is accepted.
-    for(const item of game.world.furniture.instances){
-      if(!['easel','sofa','chair'].includes(item.prefabId))continue;
-      if(item.prefabId==='sofa'&&item.itemDefinitionId!=='sofa.classic')continue;
-      if(item.prefabId==='chair'&&item.itemDefinitionId!=='chair.cross')continue;
-      const node=decorNodes.get(item.instanceId);
-      if(!node)continue;
-      const busy=item.location==='home'&&residentIdsForSimulation(game).some(id=>{
-        const action=getActor(game,id)?.action;
-        if(action?.targetInstanceId!==item.instanceId)return false;
-        return item.prefabId==='easel'?action.id==='paint':
-          ['seat','sofa','relax'].includes(action.id);
-      });
-      meshyFurniture.useProcedural(node,busy);
-    }
     // Imported GLB roots are outside the legacy avatar hierarchy, hence
     // BOTH the skin preference and the procedural rig must hide off-lot sims.
     avatar.enabled=alexPresent;
@@ -12206,17 +12364,22 @@ async function boot() {
          item.prefabId==='prep'&&resident.action.cookStage==='preparing'&&
           resident.action.prepInstanceId===item.instanceId));
       const active=Boolean(actor)&&item.location==='home'&&!furnishMode;
-      const washing=item.prefabId==='sink'&&residentIdsForSimulation(game).some(id=>{
-        const action=getActor(game,id)?.action;
-        return action?.id==='wash'&&action.phase==='using'&&action.targetInstanceId===item.instanceId;
-      });
-      meshyFurniture.useProcedural(node,active||washing);
+      // Washing and cooking may update props, never the base representation.
       if(item.prefabId==='stove'){
+        const copperA2=hasFittedCookware(item.itemDefinitionId)&&meshyFurniture.hasModel(node);
         const pot=node.findByName('F4G cooking pot');
-        if(pot)pot.enabled=active;
+        if(pot){
+          if(active){
+            pot.setLocalPosition(copperA2 ? .256038538104774 : 0,1.075,copperA2 ? -.10038538609 : -.09);
+            pot.setLocalScale(copperA2 ? .44 : .51,.18,copperA2 ? .36 : .47);
+          }
+          syncCopperPot(node,pot,active,copperA2);
+        }
         const spoon=node.findByName('F4G stirring spoon');
         if(spoon){
-          spoon.enabled=active;
+          // A2 uses the existing hand-held tool, not a second floating spoon.
+          // Preserve the procedural fallback and all other SKU behavior.
+          spoon.enabled=active&&!copperA2;
           if(active){
             spoon.setLocalPosition(.12+Math.sin(effectTime*4)*.075,
               1.26+Math.sin(effectTime*6)*.03,-.05);
@@ -12227,17 +12390,29 @@ async function boot() {
           const steam=node.findByName('F4G cooking steam '+i);
           if(!steam)continue;
           steam.enabled=active;
-          if(active)steam.setLocalPosition((i-1)*.12+
+          if(active)steam.setLocalPosition((copperA2 ? .256038538104774 : 0)+(i-1)*.12+
             Math.sin(effectTime*2.0+i)*.035,
-            1.32+i*.13+Math.sin(effectTime*1.8+i)*.065,-.10);
+            1.32+i*.13+Math.sin(effectTime*1.8+i)*.065,copperA2 ? -.10038538609 : -.10);
         }
       }else if(item.prefabId==='prep'){
         // Never leave a cooked dish on the worktop: props exist only during
         // the real preparation stage, then disappear on walk/finish/cancel.
         const chopped=node.findByName('F4G chopped ingredients');
-        if(chopped)chopped.enabled=active;
+        const directPrep=hasFittedPrep(item.itemDefinitionId)&&residentIdsForSimulation(game).some(id=>{
+          const a=getActor(game,id)?.action;
+          return a?.id==='prep'&&a.phase==='using'&&a.targetInstanceId===item.instanceId;
+        })&&item.location==='home'&&!furnishMode;
+        const board=syncPrepBoard(node,active||directPrep);
+        if(chopped){
+          const handled=syncPrepIngredients(node,chopped,active||directPrep,board,actor?.action?.recipeId,!active&&directPrep);
+          if(!handled)chopped.enabled=active||directPrep;
+          if(hasFittedPrep(item.itemDefinitionId)){
+            chopped.setLocalPosition(...(board?PREP_BOARD.ingredientPosition:[-.17,.9925,-.27]));
+            chopped.setLocalScale(...(board?PREP_BOARD.ingredientScale:[.36,.095,.25]));
+          }
+        }
         const bowl=node.findByName('F4G prep bowl');
-        if(bowl)bowl.enabled=active;
+        syncPrepBowl(node,bowl,active);
       }
     }
     // Every visible plate is mapped to the canonical count and real home
@@ -12357,10 +12532,16 @@ async function boot() {
         glint?.setLocalPosition(0,1.36,fit?.glintZ??-.16);
       }
       const utilityUsers=residentIdsForSimulation(game).map(id=>getActor(game,id)?.action);
+      const storageProfile=meshyFurnitureSpec(item.itemDefinitionId)?.articulation;
       const weight=Math.max(0,...residentIdsForSimulation(game).map(id=>
+        storageInspectionState(getActor(game,id)?.action,item.instanceId,storageProfile)?.amount??
         furnitureUseWeight(getActor(game,id)?.action,item.instanceId)));
-      if(['dresser','wardrobe'].includes(item.prefabId))
-        meshyFurniture.useProcedural(node,weight>.005);
+      // Procedural door animation is only for genuinely unavailable GLBs.
+      // Fused cabinet meshes need qualified, named native parts; never swap.
+      if(item.prefabId!=='mirror'){
+        meshyFurniture.setFixtureMotion(node,weight);
+        if(meshyFurniture.hasModel(node))continue;
+      }
       const reposition=(part,dx=0,dz=0)=>{
         if(!part)return;
         let base=f4eOriginalPositions.get(part);
@@ -12370,9 +12551,13 @@ async function boot() {
       };
       if(item.prefabId==='dresser'){
         const sku=furnitureProduct(item.itemDefinitionId)?.modelKey;
-        if(sku==='dresser.reed')for(let i=0;i<3;i++){
-          reposition(node.findByName('SKU dresser.reed dresser drawer '+i),0,-.31*weight);
-          reposition(node.findByName('SKU dresser.reed drawer pull '+i),0,-.31*weight);
+        if(sku==='dresser.reed')for(const desc of storageProfile?.parts??[]){
+          // The same declared part selection drives the old fallback names.
+          if(desc.stationary)continue;
+          const i=desc.name.match(/^drawer-([0-2])$/)?.[1];
+          if(i===undefined)continue;
+          reposition(node.findByName('SKU dresser.reed dresser drawer '+i),desc.translation[0]*weight,desc.translation[2]*weight);
+          reposition(node.findByName('SKU dresser.reed drawer pull '+i),desc.translation[0]*weight,desc.translation[2]*weight);
         }
         if(sku==='dresser.arch')for(const sign of [-1,1]){
           const side=sign===-1?'-0.41':'0.41';
@@ -12416,6 +12601,21 @@ async function boot() {
         }
       }
     }
+    // Shared late render writer: both actor bases and actual moving part
+    // are current. Tests only observe its receipt, never manipulate joints.
+    const storageOwners=new Set();
+    for(const id of residentIdsForSimulation(game)){
+      const actor=getActor(game,id),action=actor?.action,rig=storageRigFor(id);
+      storageReachPreview.prepare(rig);
+      if(action?.phase!=='using'||!['dresser','wardrobe'].includes(action.id))continue;
+      const item=resolveActionFurniture(game.world,action.id,action.targetInstanceId),spec=item&&meshyFurnitureSpec(item.itemDefinitionId);
+      const phase=item&&storageInspectionState(action,item.instanceId,spec?.articulation);
+      if(!phase||phase.phase==='idle'||!spec.articulation.parts.some(p=>p.handles?.some(h=>h.status==='grasp-preview'||h.status==='grasp-qualified')))continue;
+      const fixture=decorNodes.get(item.instanceId);
+      storageOwners.add(id);
+      storageReachPreview.apply(id,rig,fixture,phase,meshyFurniture.fixtureContactFrame(fixture),amount=>meshyFurniture.fixtureContactFrame(fixture,amount),spec.articulation.bodyClearance,actor.position);
+    }
+    storageReachPreview.retain(storageOwners);
     // A TV only plays while one of its OWN watchers is actually using it.
     // Each instance keeps its own small procedural screen and no video files.
     for(const item of game.world.furniture.instances){
@@ -12425,7 +12625,7 @@ async function boot() {
       const addressedTv=liveAddressedTv(game);
       const frame=tvScreenFrame(residentIdsForSimulation(game).map(id=>getActor(game,id)),item.instanceId,effectTime,
         game.socialAction||(addressedTv?{phase:'using',shared:{mode:'leisure',choiceId:'tv',tvConsent:true,tvPlan:addressedTv}}:null));
-      meshyFurniture.useProcedural(decorNodes.get(item.instanceId),frame.on);
+      // The tagged screen is independent of the TV/console GLB.
       program.enabled=frame.on;
       if(!frame.on)continue;
       const sport=sportsTvFrame(game,item.instanceId,game.minutes);
@@ -13028,4 +13228,3 @@ void (async()=>{
 });
 
 } // end of successfully selected native/city authority initialization
-

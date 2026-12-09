@@ -1,9 +1,10 @@
-import {createNativeKitchenMotion} from './a5-kitchen-motion.mjs';
+import {createNativeKitchenMotion,hasFittedCookware,nativeStandingKitchenPrefab} from './a5-kitchen-motion.mjs';
+import {washProfileForSku} from './wash-workspace.mjs';
 import {createOutdoorMotion} from './outdoor-character-motion.js';
 import {canShowMeshy, meshClipFor, availableMeshClips,
   MESHY_ASSET_URL, meshPlacement,MESHY_SEAT_RIG_PROFILE,
   ALEX_GREETING_CLIP,alexGreetingClipTime,ALEX_ALTERNATE_IDLE_CLIP,
-  alexIdleClipFor} from './meshy-visual-policy.js?v=1.2q';
+  alexIdleClipFor,playLegacyClipImmediately} from './meshy-visual-policy.js?v=1.2q-tv1';
 import {MESHY_SOFA_CLIP,meshySitClipTime,meshySofaOffset,meshySofaVerticalLift} from './meshy-sofa-pose.js';
 import {createSkinnedSeatController} from './meshy-seat-runtime.js';
 import {createMeshyFridgeController} from './meshy-fridge-runtime.js';
@@ -35,7 +36,7 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
   const state={status:'loading',ready:false,root:null,model:null,clip:null,visible:false,error:null,
     scale:1,base:{x:0,y:0,z:0},sofaOffset:{x:0,y:0,z:0},sofaRelease:null,
     seatRuntime:null,seatWarning:false,greetingDuration:0,fridgeRuntime:null,
-    bedRuntime:null,showerRuntime:null,hugRuntime:null,readingRuntime:null,musicRuntime:null,kitchenRuntime:null,paintingRuntime:null,walkDuration:0,toiletReady:false,
+    bedRuntime:null,showerRuntime:null,hugRuntime:null,readingRuntime:null,musicRuntime:null,kitchenRuntime:null,paintingRuntime:null,cookBaseTargetId:null,walkDuration:0,toiletReady:false,
     alternateIdleAvailable:false};
   let requested=false;
 
@@ -70,7 +71,7 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
         clip.name,clip,undefined,1,
         !['Sit_to_Stand_Transition_M','Wave_One_Hand','Call_Gesture'].includes(clip.name)
       );
-      model.anim.baseLayer.play('Idle_3');
+      playLegacyClipImmediately(model.anim.baseLayer,'Idle_3');
       model.anim.playing=false;
       // The root has identity local transform, and therefore follows the
       // existing Alex avatar's x/z, heading, paused movement and body lift.
@@ -265,6 +266,7 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
       controllerReady:Boolean(state.kissRuntime?.ready),
       ...(state.kissRuntime?.status?.()||{})};},
     get moodHead(){return state.visible?state.model?.findByName('mixamorig:Head')??null:null;},
+    get storageRig(){return state.ready&&state.visible&&state.model?{model:state.model,base:rig.avatar,native:true}:null;},
     get ready(){return state.ready;},
     get status(){return state.status;},
     get error(){return state.error;},
@@ -274,7 +276,7 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
       toiletBusy=false,toiletFrame=null,fridgeBusy=false,
       socialInitiator=false,socialElapsed=null,hugFrame=null,kissFrame=null,fridgeFrame=null,
       worldMinutes=null,mood=null,energy=null,readingElapsed=null,
-      readingStage=null,readingStepElapsed=0,outdoorFrame=null,musicFrame=null,diningFrame=null,paintingFrame=null,kitchenFrame=null}={}){
+      readingStage=null,readingStepElapsed=0,outdoorFrame=null,musicFrame=null,diningFrame=null,paintingFrame=null,kitchenFrame=null,storageContact=false}={}){
       requested=preferred;
       const useMeshy=canShowMeshy({
         preferred:requested&&(!hugFrame?.active||Boolean(state.hugRuntime?.ready))&&
@@ -299,6 +301,7 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
         state.visible=useMeshy;
       }
       if(!useMeshy||!state.model){
+        state.cookBaseTargetId=null;
         state.readingRuntime?.setFrame(null);
         state.musicRuntime?.setFrame(null);
         state.outdoorRuntime?.setFrame(null);
@@ -320,6 +323,12 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
       state.musicRuntime?.setFrame(actionId==='music'?musicFrame:diningFrame,paused);
       state.paintingRuntime?.setFrame(actionId==='paint'?paintingFrame:null,paused);
       state.kitchenRuntime?.setFrame(kitchenFrame,paused);
+      const fittedCooking=Boolean(state.kitchenRuntime?.ready&&kitchenFrame?.kind==='cook'&&
+        hasFittedCookware(kitchenFrame.frame?.sku));
+      const fittedWash=Boolean(state.kitchenRuntime?.ready&&kitchenFrame?.kind==='wash'&&
+        washProfileForSku(kitchenFrame.frame?.sku));
+      const fixedKitchenBase=fittedCooking||fittedWash;
+      if(!fixedKitchenBase)state.cookBaseTargetId=null;
       state.hugRuntime?.setFrame(hugFrame,paused);
       state.kissRuntime?.setFrame(kissFrame,paused);
       // Game updates the pose; postUpdate applies joint rotations after Anim.
@@ -337,7 +346,7 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
         const gait=phase?.walking===true;
         const target=gait?'Walking':'Idle_3';
         if(state.clip!==target){
-          anim.baseLayer.play(target);
+          playLegacyClipImmediately(anim.baseLayer,target);
           state.clip=target;
         }
         state.sofaRelease=null;
@@ -365,7 +374,7 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
         if(state.clip!==pose.clip){
           // A timed crossfade remains stuck at speed 0; direct sampling
           // is deterministic through pause, save/reload and 3x speed.
-          anim.baseLayer.play(pose.clip);
+          playLegacyClipImmediately(anim.baseLayer,pose.clip);
           state.clip=pose.clip;
         }
         state.sofaRelease=null;
@@ -409,7 +418,7 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
         // This clip is authored SIT -> STAND.  Reverse-scrub it from the
         // existing sofa bend progress, which also freezes when paused.
         if(state.clip!==MESHY_SOFA_CLIP){
-          anim.baseLayer.play(MESHY_SOFA_CLIP);
+          playLegacyClipImmediately(anim.baseLayer,MESHY_SOFA_CLIP);
           state.clip=MESHY_SOFA_CLIP;
           state.sofaRelease=null;
         }
@@ -499,13 +508,45 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
       if(greetingTime!==null){
         // Friendly greeting is a deterministic one-shot, not a looping clip.
         if(state.clip!==ALEX_GREETING_CLIP){
-          anim.baseLayer.play(ALEX_GREETING_CLIP);
+          playLegacyClipImmediately(anim.baseLayer,ALEX_GREETING_CLIP);
           state.clip=ALEX_GREETING_CLIP;
         }
         anim.speed=0;
         anim.playing=true;
         anim.baseLayer.activeStateCurrentTime=greetingTime;
         state.model.setLocalPosition(state.base.x,state.base.y,state.base.z);
+        return true;
+      }
+      if(storageContact&&!walking&&['dresser','wardrobe'].includes(actionId)){
+        // Same deterministic authored idle source on live and cold entry.
+        // The shared storage solver runs after both body and furniture.
+        const clip='Idle_3',layer=anim.baseLayer;
+        if(state.clip!==clip||layer.activeState!==clip||layer.transitioning||layer.activeStateCurrentTime!==0)
+          playLegacyClipImmediately(layer,clip);
+        state.clip=clip;state.sofaRelease=null;
+        state.model.setLocalPosition(state.base.x,state.base.y,state.base.z);
+        anim.speed=0;anim.playing=true;layer.activeStateCurrentTime=0;
+        return true;
+      }
+      if(fixedKitchenBase){
+        // One already established stable source-pose lifecycle for admitted
+        // contact actions. A looping gesture must not move the shoulder
+        // workspace underneath either the stove or the wash plate.
+        const clip='Idle_3',layer=anim.baseLayer;
+        const targetId=fittedCooking?kitchenFrame.frame.targetId:
+          'wash:'+kitchenFrame.frame.targetId+':'+kitchenFrame.frame.sku;
+        const resetBase=state.cookBaseTargetId!==targetId||state.clip!==clip||
+          layer.activeState!==clip||layer.transitioning||layer.activeStateCurrentTime!==0;
+        if(resetBase)playLegacyClipImmediately(layer,clip);
+        state.clip=clip;state.cookBaseTargetId=targetId;state.sofaRelease=null;
+        state.model.setLocalPosition(state.base.x,state.base.y,state.base.z);
+        anim.speed=0;anim.playing=true;layer.activeStateCurrentTime=0;
+        // This adapter runs after script postUpdate. An immediate clip switch
+        // has just evaluated base joints, so finish the same rendered frame
+        // with the existing kitchen controller. Steady frames solve only in
+        // postUpdate; this late writer restores their owned stance/held pose.
+        if(resetBase&&fittedCooking)state.kitchenRuntime.apply();
+        state.kitchenRuntime.restorePaused?.();
         return true;
       }
       const utilityUsing=['lamp','mirror','dresser','wardrobe','paint','cook','prep','wash'].includes(actionId)&&!walking;
@@ -521,7 +562,12 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
       }
       anim.speed=1;
       if(target!==state.clip){
-        anim.baseLayer.transition(target,
+        // Cold pause cannot advance an idle-to-prep crossfade. Evaluate the
+        // same selected source clip before the late prep admission/hold.
+        if(paused&&target==='Listening_Gesture'&&state.kitchenRuntime?.ready&&
+          nativeStandingKitchenPrefab(kitchenFrame)!==null)
+          playLegacyClipImmediately(anim.baseLayer,target);
+        else anim.baseLayer.transition(target,
           target===ALEX_ALTERNATE_IDLE_CLIP||state.clip===ALEX_ALTERNATE_IDLE_CLIP
             ?.28:.20);
         state.clip=target;
@@ -537,14 +583,18 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
         state.model.setLocalPosition(state.base.x,state.base.y,state.base.z);
       }
       anim.playing=!paused;
+      // The base-position writer runs even while paused. Restore the held
+      // prep pose here as well as after Anim; never depend on event order.
+      state.kitchenRuntime?.restorePaused?.();
       return true;
     },
     reset(){
+      state.cookBaseTargetId=null;
       // Reset/Load do not destroy or reimport the skin; next update will
       // reselect the correct visual mode from current game state.
       if(state.model&&state.ready){
         state.model.anim.speed=1;
-        state.model.anim.baseLayer.play('Idle_3');
+        playLegacyClipImmediately(state.model.anim.baseLayer,'Idle_3');
         state.clip='Idle_3';
         state.sofaOffset={x:0,y:0,z:0};
         state.sofaRelease=null;
