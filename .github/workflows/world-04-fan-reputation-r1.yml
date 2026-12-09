@@ -1,0 +1,82 @@
+name: WORLD-04 B3 local fan and reputation integrated qualification qualification
+on:
+  push:
+    branches: [diagnostic/world-04-fan-reputation-r1]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [owner, native]
+    env:
+      WORLD_GROUP: ${{ matrix.group }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '1258ebd9fa68eef493a58b97129e5ef7ff964968'
+          fetch-depth: 4
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Exact candidate identity and unchanged shared contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '1258ebd9fa68eef493a58b97129e5ef7ff964968'
+          test "$(git rev-parse 'HEAD^{tree}')" = '22343a6afa53bc4ee73ce554b1bda2be1af6a20d'
+          test "$(git rev-parse HEAD^)" = '9a3c368eeb2ce9c9e4bcbe894e9d38c0de01841b'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git merge-base --is-ancestor 5fda55124eca0d082f60afa6078d8586b0f8d2d4 HEAD
+          test "$(node --version)" = v22.23.5
+          node scripts/ci-guard.mjs
+          node --check src/resident-activity-runtime.js
+          node --check src/independent-migration-stage.js
+          node --check src/city/city3-owner-state.js
+          node --check src/city/persisted-state.js
+          node --check src/city/city3-envelope.js
+          node --check src/city/persistence-session.js
+          node --check tests/world-04-b1-owner-state.test.js
+          node --check tests/world-04-b3-owner-binding.test.js
+          node --check src/household-clock.js
+          node --check tests/world-04-fan-phase.test.js
+          node --check tests/world-04-social-preservation.test.js
+      - name: Install existing locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Frozen bounded source-linked cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$WORLD_GROUP" = owner ]; then
+            timeout 160s node --test --test-reporter=tap --test-name-pattern='^WORLD-04 (?:B1 |B2b\.[23] |B2c\.[3-8] )' tests/world-04-b1-owner-state.test.js | tee "$RUNNER_TEMP/s2.tap"
+          else
+            timeout 160s node --test --test-reporter=tap tests/world-04-fan-phase.test.js tests/fandom-r1-league.test.js tests/fandom-r1-fans.test.js tests/fandom-r1-autonomy.test.js tests/fandom-r1-tv-calendar.test.js tests/world-04-social-preservation.test.js tests/ls-14-reputation.test.js tests/ls-14-reputation-dialogue.test.js tests/world-04-b3-career-policy.test.js tests/world-02-b2-phases.test.js tests/world-04-b3-owner-binding.test.js | tee "$RUNNER_TEMP/s2.tap"
+          fi
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const owner=process.env.WORLD_GROUP==='owner';
+          const paths=owner?['world-04-b1-owner-state']:['world-04-fan-phase', 'fandom-r1-league', 'fandom-r1-fans', 'fandom-r1-autonomy', 'fandom-r1-tv-calendar', 'world-04-social-preservation', 'ls-14-reputation', 'ls-14-reputation-dialogue', 'world-04-b3-career-policy', 'world-02-b2-phases', 'world-04-b3-owner-binding'];
+          const names=paths.flatMap(p=>Array.from(fs.readFileSync('tests/'+p+'.test.js','utf8').matchAll(/^test\('([^']+)',/gm),m=>m[1]));
+          const pattern=/^WORLD-04 (?:B1 |B2b\.[23] |B2c\.[3-8] )/;
+          const expected=owner?names.filter(n=>pattern.test(n)):names;
+          assert.equal(expected.length,owner?34:66);
+          const tap=fs.readFileSync(process.env.RUNNER_TEMP+'/s2.tap','utf8');
+          const passed=[],excluded=[];
+          for(const m of tap.matchAll(/^(ok|not ok) \d+ - (.+)$/gm)){
+            const [,status,title]=m;assert.equal(status,'ok',title);
+            const skip=title.match(/^(.*?) # SKIP(?: .*)?$/);
+            if(skip){assert.ok(owner&&names.includes(skip[1])&&!expected.includes(skip[1]));excluded.push(skip[1]);}
+            else passed.push(title);
+          }
+          assert.deepEqual(passed.sort(),expected.sort());
+          assert.equal(excluded.length,0); // Node22 omits unmatched tests; they are not skipped.
+          assert.equal(new Set(passed).size,passed.length);
+          for(const key of ['fail','cancelled','todo'])assert.match(tap,new RegExp('^# '+key+' 0$','m'));
+          console.log('WORLD_FAN_REPUTATION_R1_RECEIPT '+JSON.stringify({group:process.env.WORLD_GROUP,passed:passed.length,excluded:excluded.length,titles:passed}));
+          JS
+          test -z "$(git status --porcelain --untracked-files=all)"
