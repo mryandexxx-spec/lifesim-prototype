@@ -60,9 +60,10 @@ test('B2.1/B2.2 real game binds cookware only to the native active qualified fix
  assert.match(block,/spoon\.enabled=active&&!copperA2;/);
 });
 
-test('Qualified cookware stays limited to the two measured existing cooker SKUs',()=>{
+test('Qualified cookware stays limited to admitted measured geometry',()=>{
  assert.equal(hasFittedCookware('stove.copper'),true);
  assert.equal(hasFittedCookware('stove.modern'),true);
  for(const sku of [undefined,null,'','stove','stove.future','prep.oak','sink.farm','stove.modern '])
   assert.equal(hasFittedCookware(sku),false,String(sku));
 });
+

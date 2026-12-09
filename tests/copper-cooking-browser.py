@@ -9,18 +9,24 @@ out=P('evidence');out.mkdir(exist_ok=True)
 seed=json.loads(P('seed-copper.json').read_text())
 FIXTURE_PROFILES={
  'stove.copper':{'sku':'stove.copper','triangles':2852,'requiredNode':'oven_door','prefix':'copper','caseCount':4},
- 'stove.modern':{'sku':'stove.modern','triangles':2794,'requiredNode':'geometry_0','prefix':'modern','caseCount':3}
+ 'stove.modern':{'sku':'stove.modern','triangles':2794,'requiredNode':'geometry_0','prefix':'modern','caseCount':3,'contact':'exact-bottom'}
 }
+# A disposable READY-03 build may add one separately measured QA-only workspace.
+QA_PROFILE_PATH=os.environ.get('LIFESIM_COOKING_QA_PROFILE')
+if QA_PROFILE_PATH:
+ qa_profile=json.loads(P(QA_PROFILE_PATH).read_text())
+ assert qa_profile=={'sku':'stove.qa.cooking-control','triangles':60,'requiredNode':'geometry_0','prefix':'control','caseCount':4,'contact':'exact-bottom'}
+ FIXTURE_PROFILES[qa_profile['sku']]=qa_profile
 # Exact source clips; the qualified native cooking adapter owns their zero phase.
 NATIVE_COOK_BASES={'alex':('Idle_3',9.966667175292969),'mira':('Idle_7',8.733333587646484)}
 LATE_RAW_SAMPLE_LIMIT=20
 
 INSTALL=r'''async ({who,fixtureId,profile})=>{
  const pc=await import('playcanvas'),app=pc.Application.getApplication();
- if(!profile||!['stove.copper','stove.modern'].includes(profile.sku))throw Error('Unknown cooking fixture profile');
- const measureModernStoveContact=profile.sku==='stove.modern'?
+ if(!profile||!['stove.copper','stove.modern','stove.qa.cooking-control'].includes(profile.sku))throw Error('Unknown cooking fixture profile');
+ const measureModernStoveContact=profile.contact==='exact-bottom'?
   (await import('./qa/modern-stove-contact-geometry.mjs')).measureModernStoveContact:null;
- if(profile.sku==='stove.modern'&&typeof measureModernStoveContact!=='function')throw Error('Missing modern actual-contact reader');
+ if(profile.contact==='exact-bottom'&&typeof measureModernStoveContact!=='function')throw Error('Missing modern actual-contact reader');
  // Bounded palm and Index/Middle/Ring skin/shaft geometry; actual world metres.
  // The same 1 micrometre boundary tolerance as the existing surface-crossing
  // probe excludes touching. It is not a soft-tissue penetration allowance.
@@ -510,7 +516,7 @@ INSTALL=r'''async ({who,fixtureId,profile})=>{
    const transforms=[model,pot].flatMap(n=>n.findComponents('render').flatMap(c=>c.meshInstances||[]).map(mi=>Array.from(mi.node.getWorldTransform().data)));
    const modernKey=JSON.stringify([key,state.visual?.modelId,...transforms]);
    if(supportCache?.key!==modernKey){
-    const receipt=measureModernStoveContact(stoveFaces.map(face=>face.map(xyz)),potFaces.map(face=>face.map(xyz)),xyz(center));
+    const receipt=measureModernStoveContact(stoveFaces.map(face=>face.map(xyz)),potFaces.map(face=>face.map(xyz)),xyz(center),profile.triangles);
     supportCache={key:modernKey,kind:'modern-exact-bottom',...receipt};
    }
   }
@@ -904,11 +910,11 @@ def assert_native_stance_restored(s,cold,label):
  before=cold['diagnostic']['planned']['stance']['beforeLocal'];actual=s.get('nativeModelLocalPosition')
  assert finite_xyz(actual) and math.dist(actual,before)<.0002,(label,'native model stance not restored',actual,before)
 
-def qualify_modern_support(receipt,label):
+def qualify_modern_support(receipt,label,triangles=2794):
  assert isinstance(receipt,dict) and receipt.get('kind')=='modern-exact-bottom' and receipt.get('validInput') is True,(label,'modern exact contact unavailable',receipt)
  assert receipt.get('ok') is True and receipt.get('reasons')==[],(label,'modern actual pot contact failed',receipt)
  meshes=receipt.get('meshes') or {};crossings=receipt.get('crossings') or {};ordering=receipt.get('ordering') or {};support=receipt.get('support') or {}
- assert meshes.get('stoveTriangles')==2794 and meshes.get('potTriangles')==228,(label,'modern contact geometry changed',meshes)
+ assert meshes.get('stoveTriangles')==triangles and meshes.get('potTriangles')==228,(label,'modern contact geometry changed',meshes)
  assert crossings.get('potIntoStove')==0 and crossings.get('stoveIntoPot')==0 and crossings.get('total')==0,(label,'modern actual surfaces cross',crossings)
  assert ordering.get('pairs',0)>0 and ordering.get('vertices',0)>0 and ordering.get('penetrating')==0,(label,'modern pot bottom penetrates stove',ordering)
  assert support.get('bottomTriangles',0)>0 and support.get('baseArea',0)>0 and support.get('nearCount',0)>=3,(label,'modern measured bottom support missing',support)
@@ -917,7 +923,7 @@ def qualify_modern_support(receipt,label):
  assert support.get('axisInside') is True and support.get('distributed') is True and support.get('hullArea',0)>0 and support.get('coverage',0)>=.10,(label,'modern supports do not contain pot axis',support)
 
 def modern_support_report(states):
- if states[0].get('sku')!='stove.modern':return None
+ if FIXTURE_PROFILES[states[0]['sku']].get('contact')!='exact-bottom':return None
  receipts=[s['pot']['support'] for s in states]
  return {'scope':'actual indexed stove/pot surfaces and exact projected bottom contact hull; fixture-local metres',
   'maxCrossings':max(r['crossings']['total'] for r in receipts),
@@ -1060,7 +1066,7 @@ def qualify(s,label):
  assert math.dist(v['scale'],[.6,.5,.6])<.0002,(label,'pot scale',v)
  if s.get('sku')=='stove.copper':
   assert v['support']['rays']==2048 and v['support']['failures']==0,(label,'support',v)
- else:qualify_modern_support(v.get('support'),label)
+ else:qualify_modern_support(v.get('support'),label,FIXTURE_PROFILES[s['sku']]['triangles'])
  assert v['rim']-v['cavity']>.12,(label,'hollow volume',v)
  assert c['stoveGap'] is not None and c['stoveGap']>=-.01,(label,'stove collision sample',c)
  assert c['potGap'] is not None and c['potGap']>=-.002,(label,'pot collision sample',c)
@@ -1102,9 +1108,9 @@ def select_cooking_cases(cases,selector=None):
  # Selection follows validation of the unchanged complete seven-case seed.
  # Empty, duplicate or unknown requests must fail, never silently widen a run.
  keys=[cooking_case_key(case) for case in cases]
- if len(keys)!=7 or len(set(keys))!=7:raise ValueError('Cooking selection requires the complete unique seven-case seed')
+ if len(keys)!=(11 if QA_PROFILE_PATH else 7) or len(set(keys))!=len(keys):raise ValueError('Cooking selection requires the complete unique qualified seed')
  if selector is None:
-  requested=None;selected=list(cases);mode='full-seven'
+  requested=None;selected=list(cases);mode='full-eleven' if QA_PROFILE_PATH else 'full-seven'
  else:
   if not isinstance(selector,str):raise ValueError('Cooking case selector must be a comma-separated string')
   requested=[part.strip() for part in selector.split(',')]
@@ -1128,6 +1134,7 @@ async def main():
  url=f'http://127.0.0.1:{server.server_port}/?furniture=qa&garden-start-paused=1'
  errors=[];results=[];failures=[];errors_by_sku={sku:[] for sku in FIXTURE_PROFILES}
  expected=[('stove.copper',0,False),('stove.copper',90,False),('stove.copper',180,True),('stove.copper',270,True),('stove.modern',0,False),('stove.modern',90,False),('stove.modern',270,True)]
+ if QA_PROFILE_PATH:expected += [('stove.qa.cooking-control',yaw,legacy) for _,yaw,legacy in expected[:4]]
  assert [(case.get('sku'),case.get('yaw'),case.get('legacy')) for case in seed.get('cases',[])]==expected,('cooking case coverage changed',seed.get('cases'))
  assert seed['cases'][4]['id']==seed['cases'][0]['id'] and seed['cases'][5]['id']==seed['cases'][1]['id'] and seed['cases'][6]['id']==seed['cases'][3]['id']=='mira',('modern runtime family coverage changed',seed['cases'])
  cases_for_run,selection=select_cooking_cases(seed['cases'],os.environ.get('LIFESIM_COOKING_CASES'))
@@ -1320,5 +1327,6 @@ async def main():
    assert passed,summary
   finally:await browser.close();server.shutdown()
 asyncio.run(asyncio.wait_for(main(),timeout=420))
+
 
 
