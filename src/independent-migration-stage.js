@@ -516,7 +516,7 @@ export function restoreIndependentCheckpointBytes(raw,{spatial=null}={}){
  * current topology selects the plan; JSON never grants geometry or a lease.
  * The temporary integrated native root does not escape this function.
  */
-export function validateCompactOwnerCheckpointBytes(raw,{topology,address}={}){
+function readCompactOwnerCheckpoint(raw,{topology,address}={}){
  try{
   assert(typeof raw==='string'&&raw.length<=LIMIT,'checkpoint-size');
   const envelope=JSON.parse(raw);
@@ -572,9 +572,15 @@ export function validateCompactOwnerCheckpointBytes(raw,{topology,address}={}){
   const root=restoreNativeCheckpoint(layout,null,null,null,world.world);
   const directory=createPopulationDirectory(root),restored=snapshotIndependentHousehold(root);
   nativeEqual(layout,restored,'compact-inverse');
-  return Object.freeze({ok:true,layout:freezeCheckpointLayout(restored),
+  const proof=Object.freeze({ok:true,layout:freezeCheckpointLayout(restored),
    identities:freezeCheckpointLayout(copy(directory.list())),referenceOnlyIds:freezeCheckpointLayout([...directory.referenceOnlyIds])});
+  return {ok:true,proof,root,geometry:context.geometry};
  }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-compact-unqualified');}
+}
+/** Public transport proof never exposes the executable detached root. */
+export function validateCompactOwnerCheckpointBytes(raw,options={}){
+ const read=readCompactOwnerCheckpoint(raw,options);
+ return read.ok?read.proof:read;
 }
 /** B2c.7: a bounded, non-persistable compact local-phase witness.
  * Both paths run the existing native FIFO/actor executor. The intermediate
@@ -670,37 +676,77 @@ export function qualifyCompactLocalAction(raw,{topology,address,residentId,targe
  * No general effect owner, independent save, clock setter or runtime root
  * is returned; the city projector must still validate ALL owner layouts.
  */
+function requireCompactCareStepScope(before,address,after){
+ const s=before.shared,id=before.selectedId;
+ assert(Object.keys(before.people).length===1&&before.linksByResident[id]?.dwellingId===address.dwellingId&&
+  !before.autonomyEnabled&&!before.clock.paused&&after===before.clock.minutes+.3&&
+  Math.floor(before.clock.minutes/1440)===Math.floor(after/1440)&&
+  s.careerSystem?.byResident?.[id]===null&&!s.recruitmentSystem?.byResident?.[id]&&
+  s.homeMarket?.orders?.length===0&&s.kitchen?.deliveries?.length===0&&s.kitchen?.pantryDeliveries?.length===0,
+  'checkpoint-compact-step-scope');
+}
+function stepCompactCareRoot(root,geometry,before,{topology,address,after,sportsWorld}){
+ const s=before.shared,id=before.selectedId,events=[];
+ tickDetachedCompactCareAtClock(root,geometry,after,sportsWorld,events);
+ const layout=snapshotIndependentHousehold(root);
+ assert(layout.clock.minutes===after,'checkpoint-compact-step-clock');
+ nativeEqual({...before.clock,minutes:after},layout.clock,'compact-step-clock');
+ for(const key of ['world','shop','financialHistory','homeMarket','careerSystem','recruitmentSystem',
+   'characterLibrary','deletedCharacters','dormantKinship','socialGraph','calendar','artMarket','actionQueues'])
+  nativeEqual(s[key],layout.shared[key],'compact-step-'+key);
+ nativeEqual(sportsWorld,layout.shared.sportsWorld,'compact-step-sports');
+ nativeEqual(before.people[id].identity,layout.people[id].identity,'compact-step-identity');
+ nativeEqual(before.people[id].visual,layout.people[id].visual,'compact-step-visual');
+ for(const key of ['kind','schema','autonomyEnabled','selectedId','activeDwellingId','nextResidentSerial','linksByResident','kinship'])
+  nativeEqual(before[key],layout[key],'compact-step-'+key);
+ const checked=validateCompactOwnerCheckpointBytes(JSON.stringify({kind:CHECKPOINT_KIND,schema:1,layout}),{topology,address});
+ assert(checked.ok,checked.reason||'checkpoint-compact-step-inverse');
+ return freezeCheckpointLayout({ok:true,layout:checked.layout,eventCount:events.length});
+}
 export function advanceCompactCareOwnerAtCityClock(raw,{topology,address,after,sportsWorld}={}){
  try{
   const verified=validateCompactOwnerCheckpointBytes(raw,{topology,address});
   if(!verified.ok)return verified;
-  const before=verified.layout,s=before.shared,id=before.selectedId;
-  assert(Object.keys(before.people).length===1&&before.linksByResident[id]?.dwellingId===address.dwellingId&&
-   !before.autonomyEnabled&&!before.clock.paused&&after===before.clock.minutes+.3&&
-   Math.floor(before.clock.minutes/1440)===Math.floor(after/1440)&&
-   s.careerSystem?.byResident?.[id]===null&&!s.recruitmentSystem?.byResident?.[id]&&
-   s.homeMarket?.orders?.length===0&&s.kitchen?.deliveries?.length===0&&s.kitchen?.pantryDeliveries?.length===0,
-   'checkpoint-compact-step-scope');
+  const before=verified.layout;
+  requireCompactCareStepScope(before,address,after);
+  const s=before.shared;
   const g=createProspectiveResidentialGeometry(topology,address.lotId);
   assert(g.ok,'checkpoint-compact-context');
   const w=restoreCompactResidentialWorld(s.world,g.geometry);
   assert(w.ok,'checkpoint-compact-world');
-  const root=restoreNativeCheckpoint(copy(before),null,null,null,w.world),events=[];
-  tickDetachedCompactCareAtClock(root,g.geometry,after,sportsWorld,events);
-  const layout=snapshotIndependentHousehold(root);
-  assert(layout.clock.minutes===after,'checkpoint-compact-step-clock');
-  nativeEqual({...before.clock,minutes:after},layout.clock,'compact-step-clock');
-  for(const key of ['world','shop','financialHistory','homeMarket','careerSystem','recruitmentSystem',
-    'characterLibrary','deletedCharacters','dormantKinship','socialGraph','calendar','artMarket','actionQueues'])
-   nativeEqual(s[key],layout.shared[key],'compact-step-'+key);
-  nativeEqual(sportsWorld,layout.shared.sportsWorld,'compact-step-sports');
-  nativeEqual(before.people[id].identity,layout.people[id].identity,'compact-step-identity');
-  nativeEqual(before.people[id].visual,layout.people[id].visual,'compact-step-visual');
-  for(const key of ['kind','schema','autonomyEnabled','selectedId','activeDwellingId','nextResidentSerial','linksByResident','kinship'])
-   nativeEqual(before[key],layout[key],'compact-step-'+key);
-  const checked=validateCompactOwnerCheckpointBytes(JSON.stringify({kind:CHECKPOINT_KIND,schema:1,layout}),{topology,address});
-  assert(checked.ok,checked.reason||'checkpoint-compact-step-inverse');
-  return freezeCheckpointLayout({ok:true,layout:checked.layout,eventCount:events.length});
+  const root=restoreNativeCheckpoint(copy(before),null,null,null,w.world);
+  return stepCompactCareRoot(root,g.geometry,before,{topology,address,after,sportsWorld});
+ }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-compact-step-unqualified');}
+}
+
+/** B2c.13: bounded transient compact native workset. Its root exists
+ * only in this closure; no session, storage authority, arbitrary actor
+ * input or executable root is exposed. The existing strict inverse is
+ * required for ingress and for EVERY produced snapshot. */
+export function beginDetachedCompactCareWorkset(raw,{topology,address}={}){
+ try{
+  const context=Object.freeze({...topology,mapping:freezeCheckpointLayout(copy(topology.mapping))});
+  const owner=freezeCheckpointLayout(copy(address));
+  let read=readCompactOwnerCheckpoint(raw,{topology:context,address:owner});
+  if(!read.ok)return read;
+  let root=read.root,geometry=read.geometry,before=read.proof.layout,remaining=3,busy=false;
+  read=null;
+  function close(){root=null;geometry=null;before=null;remaining=0;}
+  return Object.freeze({ok:true,next(after,sportsWorld){
+   if(arguments.length!==2||remaining===0||busy)return fail('checkpoint-compact-workset-request');
+   busy=true;
+   try{
+    requireCompactCareStepScope(before,owner,after);
+    nativeEqual(before,snapshotIndependentHousehold(root),'compact-workset-predecessor');
+    const next=stepCompactCareRoot(root,geometry,before,{topology:context,address:owner,after,sportsWorld});
+    before=next.layout;remaining--;
+    if(remaining===0)close();
+    return next;
+   }catch(e){
+    close();
+    return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-compact-step-unqualified');
+   }finally{busy=false;}
+  },close(){if(busy)return false;close();return true;}});
  }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-compact-step-unqualified');}
 }
 function prepareCheckpointWrite(root,retainCityCandidate=false){

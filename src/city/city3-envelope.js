@@ -267,13 +267,15 @@ export function prepareCity3CompactCareBatch(previousBytes,topology,catalog=topo
   const sequence=checked(beginCity3CompactCareSequence(old.recovery.bytes,JSON.stringify(old.state),topology,catalog));
   let state=old.state,built=null;
   const counts={};
-  for(let i=0;i<CITY3_CARE_BATCH_STEPS;i++){
-   built=checked(sequence.next());
-   fixedContinuation(state,built.state);
-   need(built.summary.steps===1&&built.state.clock.minutes===state.clock.minutes+.3,'city3-care-batch-step');
-   for(const [hid,count] of Object.entries(built.summary.eventCounts))counts[hid]=(counts[hid]??0)+count;
-   state=built.state;
-  }
+  try{
+   for(let i=0;i<CITY3_CARE_BATCH_STEPS;i++){
+    built=checked(sequence.next());
+    fixedContinuation(state,built.state);
+    need(built.summary.steps===1&&built.state.clock.minutes===state.clock.minutes+.3,'city3-care-batch-step');
+    for(const [hid,count] of Object.entries(built.summary.eventCounts))counts[hid]=(counts[hid]??0)+count;
+    state=built.state;
+   }
+  }finally{sequence.close();}
   const next=encodeCheckedCurrentContinuation(previousBytes,previous,built,topology,catalog);
   need(next.changed,'city3-care-batch-unchanged');
   same(next.parsed.layouts,built.layouts,'city3-care-batch-native-inverse');

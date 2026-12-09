@@ -17,7 +17,7 @@ import {catalogSnapshot,createCityCatalog} from '../src/city/catalog.js';
 import {acceptCareerOffer} from '../src/career-job-board.js';
 import {residentIdsForSimulation,setIndependentHouseholdControls} from '../src/resident-activity-runtime.js';
 import {snapshotIndependentHousehold,savedResidentActor} from '../src/resident-registry.js';
-import {prepareIndependentCheckpointWrite,restoreIndependentCheckpointBytes,validateCompactOwnerCheckpointBytes} from '../src/independent-migration-stage.js';
+import {prepareIndependentCheckpointWrite,restoreIndependentCheckpointBytes,validateCompactOwnerCheckpointBytes,beginDetachedCompactCareWorkset} from '../src/independent-migration-stage.js';
 import {partitionDetachedOwnerSlice,restoreDetachedOwnerSlice,partitionNativeCheckpoint} from '../src/city/persisted-state.js';
 import {previewNativeDestination,enqueueNativeTravel,dispatchNativeTravel} from '../src/city/spatial-runtime.js';
 import {spatialEdge,spatialPortal,canEnterSpatialLot} from '../src/city/spatial.js';
@@ -1177,16 +1177,25 @@ test('WORLD-04 B2c.9 paused city is an exact no-op and unsupported second compac
 
 // B2c.10: active compact transport is a fixture built from real admission
 // and actual native care dispatch. Only the session performs physical writes.
-async function careStepSessionFixture(t){
+async function careStepSessionFixture(t,{twoNeighbors=false}={}){
  const x=await draftResidenceFixture(t),s=x.session,id=x.ids[0];
  const p=ok(s.prepareResidence(s.state,{id,lotId:'sage-cottage'}));
  ok(s.commitResidence(p.preview,{confirmed:true}));
+ const req={householdId:p.summary.householdId,dwellingId:p.summary.dwellingId,lotId:p.summary.lotId,residentId:id};
+ const requests=[{req,actionId:'shower'}];
+ if(twoNeighbors){
+  const second=ok(s.prepareResidence(s.state,{id:x.ids[1],lotId:'birch-court'}));
+  ok(s.commitResidence(second.preview,{confirmed:true}));
+  requests.push({req:{householdId:second.summary.householdId,dwellingId:second.summary.dwellingId,
+   lotId:second.summary.lotId,residentId:x.ids[1]},actionId:'sofa'});
+ }
  const bytes=ok(s.exportBound()).text,read=ok(parseCity3Envelope(bytes,top));
  const proof=ok(restoreCityOwnerState(x.source,JSON.stringify(s.state),top));
- const req={householdId:p.summary.householdId,dwellingId:p.summary.dwellingId,lotId:p.summary.lotId,residentId:id};
- const target={lotId:req.lotId,kind:'furniture',id:'compact-shower-1',actionId:'shower',slot:null};
- const witness=ok(qualifyCity3CompactHomeAction(proof,req,target));
- const layouts={...read.layouts,[req.householdId]:witness.walkingSnapshot};
+ const layouts={...read.layouts};
+ for(const {req,actionId} of requests){
+  const target={lotId:req.lotId,kind:'furniture',id:'compact-'+actionId+'-1',actionId,slot:null};
+  layouts[req.householdId]=ok(qualifyCity3CompactHomeAction(proof,req,target)).walkingSnapshot;
+ }
  const build=rows=>ok(prepareCity3CurrentEnvelope(bytes,ok(projectCityOwnerLayouts(x.source,JSON.stringify(s.state),rows,top)).bytes,top));
  const start=build(layouts);
  async function openFixture(bound){
@@ -1408,4 +1417,43 @@ test('WORLD-04 B2c.12 finite checked sequence equals every strict native step wi
  refused(stopped.next(),'city3-care-step-scope');
  refused(stopped.next(),'city3-care-sequence-request');
  console.log('WORLD_B2C12_SEQUENCE '+JSON.stringify({steps:3,strictProjectionMs,reusedProjectionMs}));
+});
+
+test('WORLD-04 B2c.13 transient native workset matches every cold step for three owners and closes after failure or cancellation',async t=>{
+ const f=await careStepSessionFixture(t,{twoNeighbors:true}),initial=f.start.parsed.envelope.state,source=f.start.parsed.envelope.recovery.bytes;
+ const selected=f.x.f.storage.getItem('bound'),writes=f.x.f.writes(),expected=[];
+ let state=initial;
+ const start=performance.now();
+ for(let i=0;i<3;i++){
+  const n=ok(projectCity3CompactCareStep(source,JSON.stringify(state),top));
+  expected.push(n);state=n.state;
+ }
+ const coldProjectionMs=performance.now()-start;
+ const begin=performance.now(),sequence=ok(beginCity3CompactCareSequence(source,JSON.stringify(initial),top)),actual=[];
+ for(let i=0;i<3;i++)actual.push(ok(sequence.next()));
+ const worksetProjectionMs=performance.now()-begin;
+ refused(sequence.next(),'city3-care-sequence-request');
+ for(let i=0;i<3;i++){
+  assert.equal(actual[i].summary.owners,3);
+  assert.deepEqual(actual[i].state,expected[i].state);
+  assert.deepEqual(actual[i].layouts,expected[i].layouts);
+  assert.deepEqual(actual[i].summary,expected[i].summary);
+  assert.equal(actual[i].root,undefined);
+ }
+ const cancelled=ok(beginCity3CompactCareSequence(source,JSON.stringify(initial),top));
+ const first=ok(cancelled.next());assert.deepEqual(first.layouts,expected[0].layouts);
+ assert.equal(cancelled.close(),true);refused(cancelled.next(),'city3-care-sequence-request');
+ const {householdId,dwellingId,lotId}=f.req,address={householdId,dwellingId,lotId};
+ const local=f.start.parsed.layouts[householdId],raw=JSON.stringify({kind:'mob-independent-checkpoint',schema:local.schema,layout:local});
+ const direct=ok(beginDetachedCompactCareWorkset(raw,{topology:top,address}));
+ assert.equal(direct.root,undefined);
+ const stepped=ok(direct.next(expected[0].state.clock.minutes,expected[0].state.systems.sportsWorld));
+ assert.deepEqual(stepped.layout,expected[0].layouts[householdId]);
+ assert.equal(stepped.root,undefined);
+ const saved=JSON.stringify(stepped.layout);
+ refused(direct.next(stepped.layout.clock.minutes+.6,expected[1].state.systems.sportsWorld),'checkpoint-compact-step-scope');
+ refused(direct.next(expected[1].state.clock.minutes,expected[1].state.systems.sportsWorld),'checkpoint-compact-workset-request');
+ assert.equal(JSON.stringify(stepped.layout),saved);
+ assert.equal(f.x.f.storage.getItem('bound'),selected);assert.equal(f.x.f.writes(),writes);
+ console.log('WORLD_B2C13_WORKSET '+JSON.stringify({steps:3,owners:3,coldProjectionMs,worksetProjectionMs}));
 });

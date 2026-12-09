@@ -11,7 +11,7 @@ import {createSpatialGeometry,spatialPortal,spatialEdge,canEnterSpatialLot} from
 import {createPopulationDirectory} from '../population-directory.js';
 import {indexPopulationIdentities} from '../population-directory.js';
 import {MAX_PEOPLE,MAX_PAIRS} from '../social-graph.js';
-import {prepareCompactDraftResidenceLayout,qualifyCompactLocalAction,restoreIndependentCheckpointBytes,advanceCompactCareOwnerAtCityClock} from '../independent-migration-stage.js';
+import {prepareCompactDraftResidenceLayout,qualifyCompactLocalAction,restoreIndependentCheckpointBytes,advanceCompactCareOwnerAtCityClock,beginDetachedCompactCareWorkset} from '../independent-migration-stage.js';
 import {advanceHouseholdRuntime} from '../household.js';
 import {snapshotIndependentHousehold} from '../resident-registry.js';
 import {captureNativeEffectOwner} from './native-effect-owner.js';
@@ -511,7 +511,7 @@ export function projectCity3CompactCareStep(sourceBytes,previousStateBytes,topol
  });
 }
 
-function advanceCheckedCareStep(previous,topology,projectLayouts){
+function advanceCheckedCareStep(previous,topology,projectLayouts,working=null){
  const old=previous.state,ids=sorted(Object.keys(old.households)),hid=old.control.householdId;
  const before=old.clock.minutes,after=before+.3;
  need(!old.clock.paused&&ids.length>=2&&ids.length<=4&&
@@ -529,9 +529,16 @@ function advanceCheckedCareStep(previous,topology,projectLayouts){
     s.careerSystem?.byResident?.[id]===null&&!s.recruitmentSystem?.byResident?.[id];
   })&&Object.values(s.actionQueues.byResident).every(rows=>rows.every(q=>q.type==='object'&&care(q.actionId)))&&
   Object.values(s.actionQueues.blockedByResident).every(rows=>!rows.length),'city3-care-step-controlled-scope');
+ // A retained root is confined to the bounded detached sequence. No
+ // residence/topology change can borrow its access context or owner token.
+ if(working)same(working.dwellings,old.dwellings,'city3-care-workset-dwellings');
  const access=ok(deriveCity3ControlledAccess(old,layout,topology));
- const native=ok(restoreIndependentCheckpointBytes(JSON.stringify({kind:'mob-independent-checkpoint',schema:layout.schema,layout}),{spatial:access.spatial}));
- const root=native.root,owner=captureNativeEffectOwner(root,topology);
+ let root=working?.controlled;
+ if(!root){
+  root=ok(restoreIndependentCheckpointBytes(JSON.stringify({kind:'mob-independent-checkpoint',schema:layout.schema,layout}),{spatial:access.spatial})).root;
+  if(working)working.controlled=root;
+ }
+ const owner=captureNativeEffectOwner(root,topology);
  same(snapshotIndependentHousehold(root),layout,'city3-care-step-controlled-inverse');
  const events=advanceHouseholdRuntime(root,.3,null,owner);
  const controlled=snapshotIndependentHousehold(root);
@@ -542,7 +549,19 @@ function advanceCheckedCareStep(previous,topology,projectLayouts){
  for(const id of ids){
   if(id===hid)continue;
   const address=addressOf(old,id),local=previous.layouts[id];
-  const stepped=advanceCompactCareOwnerAtCityClock(JSON.stringify({kind:'mob-independent-checkpoint',schema:local.schema,layout:local}),
+  let stepped;
+  if(working){
+   let entry=working.neighbors.get(id);
+   if(!entry){
+    const made=beginDetachedCompactCareWorkset(JSON.stringify({kind:'mob-independent-checkpoint',schema:local.schema,layout:local}),{topology,address});
+    need(made.ok,'city3-care-step-'+(made.reason??'neighbor-unqualified'));
+    entry={address,layout:local,workset:made};working.neighbors.set(id,entry);
+   }
+   same(entry.address,address,'city3-care-workset-address');
+   same(entry.layout,local,'city3-care-workset-predecessor');
+   stepped=entry.workset.next(after,controlled.shared.sportsWorld);
+   if(stepped.ok)entry.layout=stepped.layout;
+  }else stepped=advanceCompactCareOwnerAtCityClock(JSON.stringify({kind:'mob-independent-checkpoint',schema:local.schema,layout:local}),
    {topology,address,after,sportsWorld:controlled.shared.sportsWorld});
   need(stepped.ok,'city3-care-step-'+(stepped.reason??'neighbor-unqualified'));
   same(stepped.layout.clock,controlled.clock,'city3-care-step-clock');
@@ -554,12 +573,13 @@ function advanceCheckedCareStep(previous,topology,projectLayouts){
  return {made,summary:freeze({qualificationOnly:true,steps:1,owners:ids.length,minutes:.3,eventCounts:counts})};
 }
 
-/** B2c.12: a finite detached computation, not a save or runtime lease.
- * Ingress is strict; all newly produced owner images are fully checked.
- * Only the already-checked immutable previous result and the selected
- * City2 origin are reused inside this closure. No caller-supplied next
- * state, time, root or validation bypass. The envelope caller checks
- * continuation after each next() before requesting the next native step. */
+/** B2c.12/B2c.13: finite detached computation, not a save or runtime lease.
+ * Ingress and all newly produced images remain fully checked.
+ * The selected City2 origin, checked immutable predecessor and transient
+ * native working set are confined to this bounded closure. No caller-supplied
+ * next state, time, root or validation bypass. The envelope caller checks
+ * continuation after each next() before requesting the next native step.
+ * Discard every working root on completion, failure or explicit close. */
 export const CITY3_CARE_BATCH_STEPS=3;
 export function beginCity3CompactCareSequence(sourceBytes,previousStateBytes,topology,catalog=topology?.catalog){
  return guarded(()=>{
@@ -570,20 +590,26 @@ export function beginCity3CompactCareSequence(sourceBytes,previousStateBytes,top
   const context=Object.freeze({...topology,mapping:freeze(copy(topology.mapping))});
   const parsed=selected(sourceBytes,context);
   let previous=checkState(decode(previousStateBytes),parsed,catalog,context),remaining=CITY3_CARE_BATCH_STEPS,busy=false;
+  const working={controlled:null,neighbors:new Map(),dwellings:previous.state.dwellings};
+  function release(){
+   working.controlled=null;
+   for(const entry of working.neighbors.values())entry.workset.close();
+   working.neighbors.clear();working.dwellings=null;previous=null;remaining=0;
+  }
   return Object.freeze({ok:true,next(){
    if(arguments.length!==0||remaining===0||busy)return Object.freeze({ok:false,reason:'city3-care-sequence-request'});
    busy=true;
    try{
     const result=guarded(()=>{
      const {made,summary}=advanceCheckedCareStep(previous,context,layouts=>
-      projectCheckedOwnerLayouts(parsed,previous,layouts,context,catalog));
+      projectCheckedOwnerLayouts(parsed,previous,layouts,context,catalog),working);
      previous=made;remaining--;
-     if(remaining===0)previous=null;
+     if(remaining===0)release();
      return Object.freeze({ok:true,state:made.state,layouts:made.layouts,summary});
     });
-    if(!result.ok){remaining=0;previous=null;}
+    if(!result.ok)release();
     return result;
    }finally{busy=false;}
-  }});
+  },close(){if(busy)return false;release();return true;}});
  });
 }
