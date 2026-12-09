@@ -11,7 +11,10 @@ import {createSpatialGeometry,spatialPortal,spatialEdge,canEnterSpatialLot} from
 import {createPopulationDirectory} from '../population-directory.js';
 import {indexPopulationIdentities} from '../population-directory.js';
 import {MAX_PEOPLE,MAX_PAIRS} from '../social-graph.js';
-import {prepareCompactDraftResidenceLayout,qualifyCompactLocalAction} from '../independent-migration-stage.js';
+import {prepareCompactDraftResidenceLayout,qualifyCompactLocalAction,restoreIndependentCheckpointBytes,advanceCompactCareOwnerAtCityClock} from '../independent-migration-stage.js';
+import {advanceHouseholdRuntime} from '../household.js';
+import {snapshotIndependentHousehold} from '../resident-registry.js';
+import {captureNativeEffectOwner} from './native-effect-owner.js';
 import {normalizeLibrarySchema} from '../character-library.js';
 import {createProspectiveResidentialGeometry,restoreCompactResidentialWorld,compactNativeLotView} from './native-lot.js';
 import {furnitureActionApproach,resolveActionFurniture} from '../furniture-catalog.js';
@@ -476,5 +479,60 @@ export function qualifyCity3CompactHomeAction(verified,request,target){
   const result=qualifyCompactLocalAction(bytes,{topology:trusted.topology,address,residentId:context.residentId,target:plan.target});
   need(result.ok,'city3-compact-local-'+(result.reason??'unqualified'));
   return result;
+ });
+}
+
+/** B2c.9: one bounded common-time multi-owner step, derived from the exact
+ * validated predecessor. Native roots are ephemeral inside this projection,
+ * never simultaneously installed and never a second storage authority.
+ * The controlled native driver advances the clock and league once. Compact
+ * care consumes that clock/league through the qualified shared phase seam.
+ * No general scheduler, NPC autonomy, player command or write capability.
+ */
+export function projectCity3CompactCareStep(sourceBytes,previousStateBytes,topology,catalog=topology?.catalog){
+ return guarded(()=>{
+  need(catalog===topology?.catalog,'city3-care-step-catalog');
+  const parsed=selected(sourceBytes,topology),previous=checkState(decode(previousStateBytes),parsed,catalog,topology);
+  const old=previous.state,ids=sorted(Object.keys(old.households)),hid=old.control.householdId;
+  const before=old.clock.minutes,after=before+.3;
+  need(!old.clock.paused&&ids.length>=2&&ids.length<=4&&
+   Math.floor(before/1440)===Math.floor(after/1440),'city3-care-step-scope');
+  const layout=previous.layouts[hid],s=layout.shared;
+  const active=Object.keys(layout.people).filter(id=>layout.linksByResident[id]?.dwellingId===layout.activeDwellingId);
+  const care=id=>['sofa','shower','toilet'].includes(id);
+  need(layout.schema===2&&!layout.autonomyEnabled&&!s.socialAction&&!s.additionalSocial&&
+   !s.phoneCalls?.active&&!s.sportsSharedWatch?.active&&!s.familyPlans?.mealTracks?.length&&
+   !Object.keys(s.travelGroups?.byId??{}).length&&
+   active.every(id=>{
+    const a=layout.people[id].actor;
+    return a.place?.kind==='lot'&&a.place.lotId===topology.mapping.lotId&&
+     !a.activitySession&&(!a.action||!a.action.automatic&&care(a.action.id))&&
+     s.careerSystem?.byResident?.[id]===null&&!s.recruitmentSystem?.byResident?.[id];
+   })&&Object.values(s.actionQueues.byResident).every(rows=>rows.every(q=>q.type==='object'&&care(q.actionId)))&&
+   Object.values(s.actionQueues.blockedByResident).every(rows=>!rows.length),'city3-care-step-controlled-scope');
+  const access=ok(deriveCity3ControlledAccess(old,layout,topology));
+  const native=ok(restoreIndependentCheckpointBytes(JSON.stringify({kind:'mob-independent-checkpoint',schema:layout.schema,layout}),{spatial:access.spatial}));
+  const root=native.root,owner=captureNativeEffectOwner(root,topology);
+  same(snapshotIndependentHousehold(root),layout,'city3-care-step-controlled-inverse');
+  const events=advanceHouseholdRuntime(root,.3,null,owner);
+  const controlled=snapshotIndependentHousehold(root);
+  same(controlled.clock,{...old.clock,minutes:after},'city3-care-step-clock');
+  for(const key of ['calendar','socialGraph','artMarket'])
+   same(controlled.shared[key],s[key],'city3-care-step-global-domain');
+  const layouts={[hid]:controlled},counts={[hid]:events?.length??0};
+  for(const id of ids){
+   if(id===hid)continue;
+   const address=addressOf(old,id),local=previous.layouts[id];
+   const stepped=advanceCompactCareOwnerAtCityClock(JSON.stringify({kind:'mob-independent-checkpoint',schema:local.schema,layout:local}),
+    {topology,address,after,sportsWorld:controlled.shared.sportsWorld});
+   need(stepped.ok,'city3-care-step-'+(stepped.reason??'neighbor-unqualified'));
+   same(stepped.layout.clock,controlled.clock,'city3-care-step-clock');
+   layouts[id]=stepped.layout;counts[id]=stepped.eventCount;
+  }
+  const made=ok(projectCityOwnerLayouts(sourceBytes,previousStateBytes,layouts,topology,catalog));
+  same(made.layouts,layouts,'city3-care-step-inverse');
+  same(made.state.clock,controlled.clock,'city3-care-step-clock');
+  return Object.freeze({ok:true,state:made.state,bytes:made.bytes,layouts:made.layouts,
+   summary:freeze({qualificationOnly:true,steps:1,owners:ids.length,minutes:.3,eventCounts:counts})});
  });
 }

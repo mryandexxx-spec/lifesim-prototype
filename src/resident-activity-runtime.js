@@ -1,4 +1,5 @@
 import {prepareHouseholdEffectStep} from './household-clock.js';
+import {compactNativeLotView} from './city/native-lot.js';
 import {spatialContext,residentAtHome} from './city/spatial-context.js';
 import {validateSpatialRuntime,dispatchNativeTravel,tickNativeSpatialResident,outsidePeersClearForHome} from './city/spatial-runtime.js';
 import {progressPhoneCalls,phoneCallEngaged} from './phone-calls.js';
@@ -1650,7 +1651,7 @@ export function setIndependentHouseholdControls(root,controls){
  if(controls.autonomy===false&&root.additionalSocial?.automatic)cancelAddressedSocial(root);
  return true;
 }
-export function tickIndependentSoloHousehold(root,minutes,eventSink=null,ownerToken=undefined){
+function* independentHouseholdPhases(root,minutes,eventSink=null,ownerToken=undefined){
  prepareHouseholdEffectStep(root,ownerToken);
  if(!isIndependentSoloHousehold(root))throw new TypeError('Expected independent solo qualification');
  if(eventSink!==null&&!Array.isArray(eventSink))throw new TypeError('Invalid independent event sink');
@@ -1687,7 +1688,7 @@ export function tickIndependentSoloHousehold(root,minutes,eventSink=null,ownerTo
   events.push(...beginHouseholdCareerTime(root,before,before+minutes));
  }
  beginHouseholdStockTime(root);
- root.minutes+=minutes;
+ yield {phase:'clock',before,after:before+minutes};
  settleHouseholdStockTime(root,ownerToken);
  settleHouseholdGardenTime(root);
  tickAdditionalResidents(root,minutes,autonomy?residentMealSequence:null,null,meals);
@@ -1696,7 +1697,7 @@ export function tickIndependentSoloHousehold(root,minutes,eventSink=null,ownerTo
    settleFamilyMeals(root,meals,before,root.minutes);
    reconcileFamilySocial(root);
    events.push(...progressPhoneCalls(root,root.minutes));
-   settleHouseholdSportsTime(root,before,minutes,watching,ids);
+   yield {phase:'sports',before,minutes,watching,ids};
    refreshGardenWishes(root);
    if(gameDayIndex(before)!==gameDayIndex(root.minutes)){
     syncRecurringTasks(root);
@@ -1709,6 +1710,58 @@ export function tickIndependentSoloHousehold(root,minutes,eventSink=null,ownerTo
  if(career)applyWorkMoodContext(root,{additional:true});
  events.push(...settleHouseholdBillTime(root,before));
  if(eventSink)eventSink.push(...events);
+ return true;
+}
+
+// Same phase boundary proven by P1; the ordinary driver still advances its
+// own native clock and league at the original points, in the original order.
+export function tickIndependentSoloHousehold(root,minutes,eventSink=null,ownerToken=undefined){
+ const phases=independentHouseholdPhases(root,minutes,eventSink,ownerToken);
+ let result=phases.next();
+ if(result.done)return result.value;
+ if(result.value.phase!=='clock')throw Error('native-clock-phase');
+ root.minutes+=minutes;
+ result=phases.next();
+ if(!result.done){
+  const sample=result.value;
+  if(sample.phase!=='sports')throw Error('native-sports-phase');
+  settleHouseholdSportsTime(root,sample.before,sample.minutes,sample.watching,sample.ids);
+  result=phases.next();
+ }
+ if(!result.done)throw Error('native-incomplete-phase');
+ return result.value;
+}
+
+/** B2c.9 narrow detached compact phase driver. A qualified native compact
+ * world is required. The caller supplies the common clock/league derived
+ * from the controlled native phase, not an independent time progression.
+ * No tagged/untagged delivery or monetary effects are admitted here.
+ * No storage/lease or live city root is granted by this local adapter. */
+export function tickDetachedCompactCareAtClock(root,geometry,after,sportsWorld,eventSink){
+ const ids=nativeSoloIds(root),q=root.actionQueues,id=ids[0],actor=savedAdditionalActor(root,id);
+ if(!isIndependentIntegratedHousehold(root)||spatialContext(root)||!compactNativeLotView(geometry,root.world)||
+    ids.length!==1||!actor||root.paused||root.autonomy.enabled||
+    after!==root.minutes+.3||gameDayIndex(root.minutes)!==gameDayIndex(after)||
+    root.careerSystem?.byResident?.[id]!==null||root.recruitmentSystem?.byResident?.[id]||
+    root.socialAction||root.additionalSocial||root.phoneCalls?.active||root.sportsSharedWatch?.active||
+    root.familyPlans?.mealTracks?.length||q?.byResident?.[id]?.length||q?.blockedByResident?.[id]?.length||
+    actor.activitySession||actor.action&&(actor.action.automatic||!['sofa','shower','toilet'].includes(actor.action.id))||
+    !Array.isArray(root.homeMarket?.orders)||root.homeMarket.orders.length||
+    !Array.isArray(root.kitchen?.deliveries)||root.kitchen.deliveries.length||
+    !Array.isArray(root.kitchen?.pantryDeliveries)||root.kitchen.pantryDeliveries.length||
+    !sportsWorld||!Array.isArray(eventSink))throw Error('city3-compact-step-scope');
+ const phases=independentHouseholdPhases(root,.3,eventSink);
+ const clock=phases.next();
+ if(clock.done||clock.value.phase!=='clock'||clock.value.after!==after)throw Error('city3-compact-step-clock');
+ root.minutes=after;
+ const sport=phases.next();
+ if(sport.done||sport.value.phase!=='sports'||Object.values(sport.value.watching).some(v=>v!==0))
+  throw Error('city3-compact-step-sports');
+ // No second league invocation. Compact care has no TV watchers, so it
+ // consumes the canonical league image without an additional fan effect.
+ root.sportsWorld=JSON.parse(JSON.stringify(sportsWorld));
+ const done=phases.next();
+ if(!done.done||done.value!==true)throw Error('city3-compact-step-incomplete');
  return true;
 }
 

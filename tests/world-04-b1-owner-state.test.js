@@ -26,7 +26,7 @@ import {ownedEffectKey} from '../src/city/effect-address.js';
 import {captureNativeEffectOwner} from '../src/city/native-effect-owner.js';
 import {captureEconomyIntent,projectEconomyIntent,adoptEconomyIntent} from '../src/city/economy-owner.js';
 import {homeMarketListing,proposeHomeDelivery} from '../src/marketplace-home.js';
-import {prepareCity3InitialEnvelope,parseCity3InitialEnvelope,parseCity3Envelope,prepareCity3CurrentEnvelope,prepareCity3DraftResidenceEnvelope} from '../src/city/city3-envelope.js';
+import {prepareCity3InitialEnvelope,parseCity3InitialEnvelope,parseCity3Envelope,prepareCity3CurrentEnvelope,prepareCity3DraftResidenceEnvelope,prepareCity3CompactCareStep} from '../src/city/city3-envelope.js';
 import {enqueueAction} from '../src/action-queue.js';
 
 const copy=x=>JSON.parse(JSON.stringify(x));
@@ -1099,4 +1099,77 @@ test('WORLD-04 B2c.8 active compact transport refuses unsupported intents and co
  const paused=copy(witness.midpoint);paused.clock.paused=true;paused.runtimeClockByResident[id].paused=true;
  assert.deepEqual(ok(validate(paused)).layout,paused);
  assert.equal(s.state,state);assert.equal(x.f.writes(),count);assert.equal(ok(s.exportBound()).text,bytes);
+});
+
+
+// B2c.9: one common city step from an actual predecessor, including the
+// native controlled FIFO and two real admitted compact household actions.
+test('WORLD-04 B2c.9 common care step advances all three owners once and matches independent native references',async t=>{
+ const x=await draftResidenceFixture(t),s=x.session,[id,second]=x.ids,hid=top.mapping.householdId;
+ const a=ok(s.prepareResidence(s.state,{id,lotId:'sage-cottage'}));ok(s.commitResidence(a.preview,{confirmed:true}));
+ const b=ok(s.prepareResidence(s.state,{id:second,lotId:'birch-court'}));ok(s.commitResidence(b.preview,{confirmed:true}));
+ const state=s.state,bytes=ok(s.exportBound()).text,count=x.f.writes(),read=ok(parseCity3Envelope(bytes,top));
+ const proof=ok(restoreCityOwnerState(x.source,JSON.stringify(state),top));
+ const layouts={...read.layouts},references={};
+ for(const [p,residentId,actionId] of [[a,id,'shower'],[b,second,'sofa']]){
+  const req={householdId:p.summary.householdId,dwellingId:p.summary.dwellingId,lotId:p.summary.lotId,residentId};
+  const target={lotId:req.lotId,kind:'furniture',id:'compact-'+actionId+'-1',actionId,slot:null};
+  const witness=ok(qualifyCity3CompactHomeAction(proof,req,target));
+  layouts[req.householdId]=witness.walkingSnapshot;references[req.householdId]=witness.referenceNext;
+ }
+ const built=ok(projectCityOwnerLayouts(x.source,JSON.stringify(state),layouts,top));
+ const start=ok(prepareCity3CurrentEnvelope(bytes,built.bytes,top));
+ const oracle=nativeFromLayout(layouts[hid],top.spatial),owner=captureNativeEffectOwner(oracle,top);
+ advanceHouseholdRuntime(oracle,.3,null,owner);
+ references[hid]=snapshotIndependentHousehold(oracle);
+ const next=ok(prepareCity3CompactCareStep(start.bytes,top));
+ assert.equal(next.changed,true);assert.equal(next.summary.steps,1);assert.equal(next.summary.owners,3);
+ assert.deepEqual(next.parsed.layouts,references);
+ const after=next.parsed.envelope.state,prior=start.parsed.envelope.state;
+ assert.equal(after.clock.minutes,prior.clock.minutes+.3);
+ assert.equal(next.parsed.envelope.meta.generation,start.parsed.envelope.meta.generation+1);
+ assert.equal(next.parsed.envelope.recovery.bytes,x.source);
+ assert.deepEqual(next.parsed.envelope.sourceFence,read.envelope.sourceFence);
+ assert.deepEqual(after.registry,prior.registry);
+ assert.deepEqual(after.systems.sportsWorld,references[hid].shared.sportsWorld);
+ for(const l of Object.values(next.parsed.layouts)){
+  assert.deepEqual(l.clock,after.clock);assert.deepEqual(l.shared.sportsWorld,after.systems.sportsWorld);
+ }
+ const cold=ok(parseCity3Envelope(next.bytes,top));assert.deepEqual(cold.layouts,references);
+ const retry=ok(prepareCity3CompactCareStep(start.bytes,top));assert.equal(retry.bytes,next.bytes);
+ const secondStep=ok(prepareCity3CompactCareStep(next.bytes,top));
+ assert.equal(secondStep.parsed.envelope.state.clock.minutes,after.clock.minutes+.3);
+ assert.equal(secondStep.parsed.envelope.meta.generation,next.parsed.envelope.meta.generation+1);
+ assert.equal(s.state,state);assert.equal(ok(s.exportBound()).text,bytes);assert.equal(x.f.writes(),count);
+ assert.equal(x.f.storage.getItem('source'),x.f.original);
+});
+test('WORLD-04 B2c.9 paused city is an exact no-op and unsupported second compact owner refuses the whole proposal',async t=>{
+ const x=await draftResidenceFixture(t),s=x.session,[id,second]=x.ids;
+ const a=ok(s.prepareResidence(s.state,{id,lotId:'birch-court'}));ok(s.commitResidence(a.preview,{confirmed:true}));
+ const b=ok(s.prepareResidence(s.state,{id:second,lotId:'sage-cottage'}));ok(s.commitResidence(b.preview,{confirmed:true}));
+ const bytes=ok(s.exportBound()).text,count=x.f.writes(),state=s.state,read=ok(parseCity3Envelope(bytes,top));
+ const proof=ok(restoreCityOwnerState(x.source,JSON.stringify(state),top));
+ const req={householdId:a.summary.householdId,dwellingId:a.summary.dwellingId,lotId:a.summary.lotId,residentId:id};
+ const target={lotId:req.lotId,kind:'furniture',id:'compact-toilet-1',actionId:'toilet',slot:null};
+ const witness=ok(qualifyCity3CompactHomeAction(proof,req,target));
+ const layouts={...read.layouts,[req.householdId]:witness.walkingSnapshot};
+ const build=rows=>ok(prepareCity3CurrentEnvelope(bytes,ok(projectCityOwnerLayouts(x.source,JSON.stringify(state),rows,top)).bytes,top));
+ const paused=copy(layouts);
+ for(const l of Object.values(paused)){
+  l.clock.paused=true;
+  for(const [person,link] of Object.entries(l.linksByResident))
+   if(link.dwellingId===l.activeDwellingId)l.runtimeClockByResident[person].paused=true;
+ }
+ const pause=build(paused),noop=ok(prepareCity3CompactCareStep(pause.bytes,top));
+ assert.equal(noop.changed,false);assert.equal(noop.bytes,pause.bytes);assert.equal(noop.summary.steps,0);
+ assert.deepEqual(noop.parsed.layouts,paused);
+ const unsupported=copy(layouts),late=unsupported[b.summary.householdId];
+ // Strictly valid quiescent transport, but autonomy is not yet a qualified
+ // execution domain. Birch is visited first in stable owner order.
+ late.autonomyEnabled=true;late.people[second].actor.autonomy.enabled=true;
+ const bad=build(unsupported),frozen=ok(parseCity3Envelope(bad.bytes,top));
+ refused(prepareCity3CompactCareStep(bad.bytes,top),'city3-care-step-checkpoint-compact-step-scope');
+ assert.deepEqual(ok(parseCity3Envelope(bad.bytes,top)).layouts,frozen.layouts);
+ assert.equal(s.state,state);assert.equal(ok(s.exportBound()).text,bytes);assert.equal(x.f.writes(),count);
+ assert.equal(x.f.storage.getItem('source'),x.f.original);
 });

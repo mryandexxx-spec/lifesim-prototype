@@ -7,9 +7,9 @@ import {createCityBinding,parseCityEnvelope,encodeCityEnvelope,readCitySourceFen
 import {captureNativeFinanceCursor,scopeNativeFinanceSince,captureNativeEffectOwner,requireNativeEffectOwner} from './city/native-effect-owner.js';
 import {projectEconomyIntent,adoptEconomyIntent} from './city/economy-owner.js';
 import {inspectV1Save} from './qsk-09-save-safety.js';
-import {loadHousehold,newHousehold,setHouseholdAutonomy} from './household.js';
+import {loadHousehold,newHousehold,setHouseholdAutonomy,advanceHouseholdRuntime} from './household.js';
 import {detachLoadedV1Household,reassembleLoadedV1Household,createIndependentSoloHousehold,createDetachedHouseholdIndex,savedResidentActor,snapshotIndependentHousehold,isIndependentIntegratedHousehold} from './resident-registry.js';
-import {enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions,ordinaryPersonalStopAllowed,applyOrdinaryPersonalStop,playerPoolStopAllowed,applyPlayerPoolStop,dispatchAdditionalResidentQueues,tickAdditionalResidents} from './resident-activity-runtime.js';
+import {enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions,ordinaryPersonalStopAllowed,applyOrdinaryPersonalStop,playerPoolStopAllowed,applyPlayerPoolStop,dispatchAdditionalResidentQueues,tickAdditionalResidents,tickDetachedCompactCareAtClock} from './resident-activity-runtime.js';
 import {newActionQueues,restoreActionQueues,prepareQueueEdit,blockedActions,upgradeActionQueuesForTravel,restoreTravelActionQueues,enqueueAction} from './action-queue.js';
 import {spatialContext,residentAtHome} from './city/spatial-context.js';
 import {enqueueNativeTravel,cancelNativeTravel,parkAwayHomeHead,applyNativeTravelHandoff} from './city/spatial-runtime.js';
@@ -656,8 +656,52 @@ export function qualifyCompactLocalAction(raw,{topology,address,residentId,targe
   }
   const uninterrupted=run(false),resumed=run(true);
   nativeEqual(uninterrupted,resumed,'compact-local-resume-parity');
-  return freezeCheckpointLayout({ok:true,qualificationOnly:true,...uninterrupted});
+  // Independent ordinary-native one-step oracle for the later city phase
+  // adapter. This root is detached and never becomes a city authority.
+  const oracle=makeRoot(uninterrupted.walkingSnapshot);
+  advanceHouseholdRuntime(oracle,.3);
+  const referenceNext=snapshotIndependentHousehold(oracle);
+  return freezeCheckpointLayout({ok:true,qualificationOnly:true,...uninterrupted,referenceNext});
  }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-compact-local-unqualified');}
+}
+/** B2c.9: one narrow compact owner phase on the common city interval.
+ * Strict detached input/output only. The caller must derive after and the
+ * league image from the same controlled native predecessor transaction.
+ * No general effect owner, independent save, clock setter or runtime root
+ * is returned; the city projector must still validate ALL owner layouts.
+ */
+export function advanceCompactCareOwnerAtCityClock(raw,{topology,address,after,sportsWorld}={}){
+ try{
+  const verified=validateCompactOwnerCheckpointBytes(raw,{topology,address});
+  if(!verified.ok)return verified;
+  const before=verified.layout,s=before.shared,id=before.selectedId;
+  assert(Object.keys(before.people).length===1&&before.linksByResident[id]?.dwellingId===address.dwellingId&&
+   !before.autonomyEnabled&&!before.clock.paused&&after===before.clock.minutes+.3&&
+   Math.floor(before.clock.minutes/1440)===Math.floor(after/1440)&&
+   s.careerSystem?.byResident?.[id]===null&&!s.recruitmentSystem?.byResident?.[id]&&
+   s.homeMarket?.orders?.length===0&&s.kitchen?.deliveries?.length===0&&s.kitchen?.pantryDeliveries?.length===0,
+   'checkpoint-compact-step-scope');
+  const g=createProspectiveResidentialGeometry(topology,address.lotId);
+  assert(g.ok,'checkpoint-compact-context');
+  const w=restoreCompactResidentialWorld(s.world,g.geometry);
+  assert(w.ok,'checkpoint-compact-world');
+  const root=restoreNativeCheckpoint(copy(before),null,null,null,w.world),events=[];
+  tickDetachedCompactCareAtClock(root,g.geometry,after,sportsWorld,events);
+  const layout=snapshotIndependentHousehold(root);
+  assert(layout.clock.minutes===after,'checkpoint-compact-step-clock');
+  nativeEqual({...before.clock,minutes:after},layout.clock,'compact-step-clock');
+  for(const key of ['world','shop','financialHistory','homeMarket','careerSystem','recruitmentSystem',
+    'characterLibrary','deletedCharacters','dormantKinship','socialGraph','calendar','artMarket','actionQueues'])
+   nativeEqual(s[key],layout.shared[key],'compact-step-'+key);
+  nativeEqual(sportsWorld,layout.shared.sportsWorld,'compact-step-sports');
+  nativeEqual(before.people[id].identity,layout.people[id].identity,'compact-step-identity');
+  nativeEqual(before.people[id].visual,layout.people[id].visual,'compact-step-visual');
+  for(const key of ['kind','schema','autonomyEnabled','selectedId','activeDwellingId','nextResidentSerial','linksByResident','kinship'])
+   nativeEqual(before[key],layout[key],'compact-step-'+key);
+  const checked=validateCompactOwnerCheckpointBytes(JSON.stringify({kind:CHECKPOINT_KIND,schema:1,layout}),{topology,address});
+  assert(checked.ok,checked.reason||'checkpoint-compact-step-inverse');
+  return freezeCheckpointLayout({ok:true,layout:checked.layout,eventCount:events.length});
+ }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-compact-step-unqualified');}
 }
 function prepareCheckpointWrite(root,retainCityCandidate=false){
  try{

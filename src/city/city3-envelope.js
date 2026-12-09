@@ -5,7 +5,7 @@
  * Only the separate guarded migration factory may authorize storage writes.
  */
 import {parseCityEnvelope,readCitySourceFence} from './persisted-state.js';
-import {prepareCityOwnerMigration,verifyCityOwnerMigration,restoreCityOwnerState,projectCity3DraftResidence} from './city3-owner-state.js';
+import {prepareCityOwnerMigration,verifyCityOwnerMigration,restoreCityOwnerState,projectCity3DraftResidence,projectCity3CompactCareStep} from './city3-owner-state.js';
 import {catalogSnapshot} from './catalog.js';
 import {ownedEffectKey} from './effect-address.js';
 
@@ -222,5 +222,23 @@ export function prepareCity3DraftResidenceEnvelope(previousBytes,command,topolog
   same(parsed.layouts,built.layouts,'city3-residence-native-inverse');
   need(parsed.envelope.recovery.bytes===old.recovery.bytes,'city3-recovery-bytes');
   return Object.freeze({ok:true,changed:true,bytes,parsed,summary:built.summary});
+ });
+}
+
+/** B2c.9 qualification-only all-owner continuation. The predecessor is the
+ * sole input to execution. No arbitrary candidate layout or elapsed-time
+ * override; no physical write, installed scheduler or session authority.
+ */
+export function prepareCity3CompactCareStep(previousBytes,topology,catalog=topology?.catalog){
+ return guarded(()=>{
+  const previous=readAny(previousBytes,topology,catalog),old=previous.envelope;
+  if(old.state.clock.paused)return Object.freeze({ok:true,changed:false,bytes:previousBytes,parsed:previous,
+   summary:Object.freeze({qualificationOnly:true,steps:0})});
+  const built=checked(projectCity3CompactCareStep(old.recovery.bytes,JSON.stringify(old.state),topology,catalog));
+  const next=checked(prepareCity3CurrentEnvelope(previousBytes,built.bytes,topology,catalog));
+  need(next.changed,'city3-care-step-unchanged');
+  same(next.parsed.layouts,built.layouts,'city3-care-step-native-inverse');
+  need(next.parsed.envelope.recovery.bytes===old.recovery.bytes,'city3-recovery-bytes');
+  return Object.freeze({...next,summary:built.summary});
  });
 }
