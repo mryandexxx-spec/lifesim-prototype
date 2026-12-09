@@ -52,6 +52,11 @@ try{
   // Follow with a real ground command to demonstrate that explicit escape
   // released the owner, not merely a visual panel. Camera change is QA-only.
   await tap('#queue-close');await tap('#pick-mira');await p.evaluate(()=>__LifeSimFocusObjectQA('home-toilet-1',0));
+  // Selecting Mira is a real native command with its own selection notice.
+  // Freeze AFTER that command, before any floor preview, and compare the
+  // complete root; neither selectedSim nor notificationHistory is stripped.
+  const previewBaseline=await root();assert.equal(previewBaseline.selectedSim,'mira');
+  report.cancelled=cancelled;report.floorPreviewBefore=previewBaseline;
   // A floor projection can be occluded by an installed shower or the HUD.
   // Preview only real reachable floor points; then touch the actual canvas
   // and require the native ground offer before issuing the one command.
@@ -72,7 +77,7 @@ try{
    if(await p.locator('#ground-walk-close').isVisible())await tap('#ground-walk-close');
   }
   assert.ok(offered,'reachable visible floor must expose the actual native move offer');
-  assert.deepEqual(await root(),cancelled,'floor preview cannot mutate the native root');await tap('#ground-walk-action');
+  report.floorPreviewAfter=await root();assert.deepEqual(report.floorPreviewAfter,previewBaseline,'floor preview cannot mutate the native root');await tap('#ground-walk-action');
   const queued=await root();assert.ok(queued.actionQueues.byResident.mira.some(c=>c.type==='move'));await tap('#pause-btn');let moved=false;
   for(let i=0;i<240;i++){const r=await root(),a=actor(r);if(!a.action&&r.actionQueues.byResident.mira.length===0&&Math.hypot(a.position.x-actor(cancelled).position.x,a.position.z-actor(cancelled).position.z)>.5){moved=true;break;}await p.waitForTimeout(70);}
   assert.ok(moved,'subsequent trusted native move completes after shared stop');await tap('#pause-btn');report.disposition=using?'EXACT_INGRESS_USING_AND_ESCAPE':'LEGACY_RETRY_AND_ESCAPE';report.manualContinuation=true;report.status='PASS';await p.screenshot({path:out+'/legacy-crowd-escape.png'});
