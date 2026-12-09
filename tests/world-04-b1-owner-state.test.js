@@ -12,7 +12,7 @@ import {captureCityMigration,prepareCityMigration,commitCityMigration,prepareCit
  previewCity3InitialRecoveryRestore,commitCity3InitialRecoveryRestore} from '../src/city/persistence-session.js';
 import {memory,lockProvider,SOURCE_KEY,BOUND_KEY} from './world-02-c-storage-fixture.mjs';
 import {parseCityEnvelope,readCitySourceFence} from '../src/city/persisted-state.js';
-import {prepareCityOwnerMigration,verifyCityOwnerMigration,assembleCityOwnerState,restoreCityOwnerState,projectCityOwnerLayouts,captureCity3CompactHome} from '../src/city/city3-owner-state.js';
+import {prepareCityOwnerMigration,verifyCityOwnerMigration,assembleCityOwnerState,restoreCityOwnerState,projectCityOwnerLayouts,captureCity3CompactHome,qualifyCity3CompactHomeAction} from '../src/city/city3-owner-state.js';
 import {catalogSnapshot,createCityCatalog} from '../src/city/catalog.js';
 import {acceptCareerOffer} from '../src/career-job-board.js';
 import {residentIdsForSimulation,setIndependentHouseholdControls} from '../src/resident-activity-runtime.js';
@@ -978,4 +978,53 @@ test('WORLD-04 B2c.6 own-home planner rejects copied proofs, mismatched househol
  const changed=copy(read.envelope.state);changed.registry.identityHistoryOwner[id]=top.mapping.householdId;
  const badProof=restoreCityOwnerState(x.source,JSON.stringify(changed),top);assert.equal(badProof.ok,false);
  refused(captureCity3CompactHome(badProof,req),'city3-compact-home-context');
+});
+
+
+// B2c.7: actual native FIFO, walk, use, completion, mid-use inverse and
+// resumed parity; the detached interval cannot become a city save.
+test('WORLD-04 B2c.7 native compact care lifecycle and resumed parity without advancing the selected city',async t=>{
+ const x=await draftResidenceFixture(t),s=x.session,[id,second]=x.ids;
+ const a=ok(s.prepareResidence(s.state,{id,lotId:'sage-cottage'}));ok(s.commitResidence(a.preview,{confirmed:true}));
+ const b=ok(s.prepareResidence(s.state,{id:second,lotId:'birch-court'}));ok(s.commitResidence(b.preview,{confirmed:true}));
+ const state=s.state,bytes=ok(s.exportBound()).text,count=x.f.writes(),read=ok(parseCity3Envelope(bytes,top));
+ const proof=ok(restoreCityOwnerState(x.source,JSON.stringify(state),top));
+ for(const [p,residentId,actionId] of [[a,id,'shower'],[a,id,'toilet'],[b,second,'sofa']]){
+  const req={householdId:p.summary.householdId,dwellingId:p.summary.dwellingId,lotId:p.summary.lotId,residentId};
+  const target={lotId:req.lotId,kind:'furniture',id:'compact-'+actionId+'-1',actionId,slot:null};
+  const before=read.layouts[req.householdId];
+  const result=ok(qualifyCity3CompactHomeAction(proof,req,target));
+  assert.equal(result.qualificationOnly,true);assert.ok(Object.isFrozen(result.layout));
+  assert.ok(result.walking>0&&result.using>0&&result.steps<400&&result.finalNeed>result.initialNeed);
+  assert.notDeepEqual(result.start,result.end);
+  assert.ok(result.event.endsWith(' — готово'));
+  assert.equal(result.midpoint.people[residentId].actor.action.id,actionId);
+  assert.equal(result.midpoint.people[residentId].actor.action.phase,'using');
+  assert.equal(result.midpoint.people[residentId].actor.action.targetInstanceId,target.id);
+  assert.equal(result.layout.people[residentId].actor.action,null);
+  assert.equal(result.layout.shared.actionQueues.nextSeq,before.shared.actionQueues.nextSeq+1);
+  assert.deepEqual(result.layout.shared.world,before.shared.world);
+  assert.deepEqual(result.layout.shared.financialHistory,before.shared.financialHistory);
+  assert.deepEqual(result.layout.shared.sportsWorld,before.shared.sportsWorld);
+  const address={householdId:req.householdId,dwellingId:req.dwellingId,lotId:req.lotId};
+  const nativeBytes=l=>JSON.stringify({kind:'mob-independent-checkpoint',schema:1,layout:l});
+  ok(validateCompactOwnerCheckpointBytes(nativeBytes(result.layout),{topology:top,address}));
+  refused(validateCompactOwnerCheckpointBytes(nativeBytes(result.midpoint),{topology:top,address}),'checkpoint-compact-active-intent-pending');
+  refused(projectCityOwnerLayouts(x.source,JSON.stringify(state),{...read.layouts,[req.householdId]:result.layout},top),'city3-common-clock');
+ }
+ assert.equal(s.state,state);assert.equal(x.f.writes(),count);assert.equal(ok(s.exportBound()).text,bytes);
+ assert.equal(x.f.storage.getItem('source'),x.f.original);
+});
+test('WORLD-04 B2c.7 local action witness refuses forged and foreign contexts and unqualified action domains',async t=>{
+ const x=await draftResidenceFixture(t),s=x.session,[id,waiting]=x.ids;
+ const p=ok(s.prepareResidence(s.state,{id,lotId:'sage-cottage'}));ok(s.commitResidence(p.preview,{confirmed:true}));
+ const state=s.state,bytes=ok(s.exportBound()).text,count=x.f.writes();
+ const proof=ok(restoreCityOwnerState(x.source,JSON.stringify(state),top));
+ const req={householdId:p.summary.householdId,dwellingId:p.summary.dwellingId,lotId:p.summary.lotId,residentId:id};
+ const target={lotId:req.lotId,kind:'furniture',id:'compact-toilet-1',actionId:'toilet',slot:null};
+ refused(qualifyCity3CompactHomeAction({...proof},req,target),'city3-compact-home-context');
+ refused(qualifyCity3CompactHomeAction(proof,{...req,residentId:waiting},target),'city3-compact-home-resident');
+ refused(qualifyCity3CompactHomeAction(proof,req,{...target,lotId:'sun-court'}),'city3-compact-home-target');
+ refused(qualifyCity3CompactHomeAction(proof,req,{...target,id:'compact-fridge-1',actionId:'fridge'}),'city3-compact-local-checkpoint-compact-local-target');
+ assert.equal(s.state,state);assert.equal(x.f.writes(),count);assert.equal(ok(s.exportBound()).text,bytes);
 });

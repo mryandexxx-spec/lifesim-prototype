@@ -11,7 +11,7 @@ import {createSpatialGeometry,spatialPortal,spatialEdge,canEnterSpatialLot} from
 import {createPopulationDirectory} from '../population-directory.js';
 import {indexPopulationIdentities} from '../population-directory.js';
 import {MAX_PEOPLE,MAX_PAIRS} from '../social-graph.js';
-import {prepareCompactDraftResidenceLayout} from '../independent-migration-stage.js';
+import {prepareCompactDraftResidenceLayout,qualifyCompactLocalAction} from '../independent-migration-stage.js';
 import {normalizeLibrarySchema} from '../character-library.js';
 import {createProspectiveResidentialGeometry,restoreCompactResidentialWorld,compactNativeLotView} from './native-lot.js';
 import {furnitureActionApproach,resolveActionFurniture} from '../furniture-catalog.js';
@@ -458,5 +458,23 @@ export function captureCity3CompactHome(verified,request){
    return freeze({ok:true,residentId:id,owner,target:copy(target),approach,route});
   });
   return Object.freeze({ok:true,residentId:id,owner,planFurniture});
+ });
+}
+
+/** B2c.7: internal, detached qualification only. No command/save authority
+ * is acquired from this proof. The actual compact actor phase is exercised
+ * without committing a new city image or advancing any other owner.
+ */
+export function qualifyCity3CompactHomeAction(verified,request,target){
+ return guarded(()=>{
+  const context=ok(captureCity3CompactHome(verified,request));
+  const plan=ok(context.planFurniture(target));
+  const trusted=checkedOwnerStates.get(verified);
+  const layout=verified.layouts[context.owner.householdId];
+  const address={householdId:context.owner.householdId,dwellingId:context.owner.dwellingId,lotId:context.owner.lotId};
+  const bytes=JSON.stringify({kind:'mob-independent-checkpoint',schema:1,layout});
+  const result=qualifyCompactLocalAction(bytes,{topology:trusted.topology,address,residentId:context.residentId,target:plan.target});
+  need(result.ok,'city3-compact-local-'+(result.reason??'unqualified'));
+  return result;
  });
 }

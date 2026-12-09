@@ -9,8 +9,8 @@ import {projectEconomyIntent,adoptEconomyIntent} from './city/economy-owner.js';
 import {inspectV1Save} from './qsk-09-save-safety.js';
 import {loadHousehold,newHousehold,setHouseholdAutonomy} from './household.js';
 import {detachLoadedV1Household,reassembleLoadedV1Household,createIndependentSoloHousehold,createDetachedHouseholdIndex,savedResidentActor,snapshotIndependentHousehold,isIndependentIntegratedHousehold} from './resident-registry.js';
-import {enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions,ordinaryPersonalStopAllowed,applyOrdinaryPersonalStop,playerPoolStopAllowed,applyPlayerPoolStop} from './resident-activity-runtime.js';
-import {newActionQueues,restoreActionQueues,prepareQueueEdit,blockedActions,upgradeActionQueuesForTravel,restoreTravelActionQueues} from './action-queue.js';
+import {enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions,ordinaryPersonalStopAllowed,applyOrdinaryPersonalStop,playerPoolStopAllowed,applyPlayerPoolStop,dispatchAdditionalResidentQueues,tickAdditionalResidents} from './resident-activity-runtime.js';
+import {newActionQueues,restoreActionQueues,prepareQueueEdit,blockedActions,upgradeActionQueuesForTravel,restoreTravelActionQueues,enqueueAction} from './action-queue.js';
 import {spatialContext,residentAtHome} from './city/spatial-context.js';
 import {enqueueNativeTravel,cancelNativeTravel,parkAwayHomeHead,applyNativeTravelHandoff} from './city/spatial-runtime.js';
 import {spatialHomeLotId} from './city/spatial.js';
@@ -556,6 +556,87 @@ export function validateCompactOwnerCheckpointBytes(raw,{topology,address}={}){
   return Object.freeze({ok:true,layout:freezeCheckpointLayout(restored),
    identities:freezeCheckpointLayout(copy(directory.list())),referenceOnlyIds:freezeCheckpointLayout([...directory.referenceOnlyIds])});
  }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-compact-unqualified');}
+}
+/** B2c.7: a bounded, non-persistable compact local-phase witness.
+ * Both paths run the existing native FIFO/actor executor. The intermediate
+ * checkpoint is restored by the SAME strict inverse, only inside this
+ * diagnostic function. Ordinary compact/City3 readers remain quiescent.
+ * The temporary clock represents a test interval, NOT city time authority.
+ * Do not call this from the installed game, UI or scheduler.
+ */
+export function qualifyCompactLocalAction(raw,{topology,address,residentId,target}={}){
+ try{
+  const verified=validateCompactOwnerCheckpointBytes(raw,{topology,address});
+  if(!verified.ok)return verified;
+  const before=verified.layout,s=before.shared,id=residentId;
+  assert(exact(target,['lotId','kind','id','actionId','slot'])&&target.lotId===address.lotId&&
+   target.kind==='furniture'&&typeof target.id==='string'&&target.slot===null&&
+   ['shower','toilet','sofa'].includes(target.actionId),'checkpoint-compact-local-target');
+  assert(typeof id==='string'&&own(before.people,id)&&before.linksByResident[id]?.dwellingId===address.dwellingId&&
+   Object.keys(before.people).length===1&&!before.autonomyEnabled&&!before.clock.paused&&
+   s.careerSystem?.byResident?.[id]===null&&!s.recruitmentSystem?.byResident?.[id]&&
+   Math.floor(before.clock.minutes/1440)===Math.floor((before.clock.minutes+120)/1440),
+   'checkpoint-compact-local-scope');
+  const g=createProspectiveResidentialGeometry(topology,address.lotId);
+  assert(g.ok,'checkpoint-compact-context');
+  const actionId=target.actionId,needKey={shower:'hygiene',toilet:'bladder',sofa:'fun'}[actionId];
+  const worldFor=layout=>{
+   const w=restoreCompactResidentialWorld(layout.shared.world,g.geometry);
+   assert(w.ok,'checkpoint-compact-local-world');return w.world;
+  };
+  const makeRoot=layout=>restoreNativeCheckpoint(copy(layout),null,null,null,worldFor(layout));
+  function run(reload){
+   let root=makeRoot(before),actor=savedResidentActor(root,id),midpoint=null,walking=0,using=0,steps=0;
+   assert(enqueueAction(root.actionQueues,id,{type:'object',actionId,targetInstanceId:target.id}),
+    'checkpoint-compact-local-queue');
+   const started=dispatchAdditionalResidentQueues(root);
+   assert(started.length===1&&started[0].residentId===id&&actor.action?.id===actionId&&
+    actor.action.targetInstanceId===target.id&&actor.action.phase==='walking','checkpoint-compact-local-start');
+   const start=copy(actor.position),initialNeed=actor.needs[needKey];
+   // Fixed native reference step; no alternate need or walking formula.
+   for(;steps<400&&actor.action;steps++){
+    const prior=actor.action;
+    if(prior.phase==='walking')walking++;
+    if(prior.phase==='using')using++;
+    root.minutes+=.3;
+    tickAdditionalResidents(root,.3);
+    assert(root.minutes<=before.clock.minutes+120.000001,'checkpoint-compact-local-budget');
+    assert(actor.action===null||actor.action.id===actionId&&actor.action.targetInstanceId===target.id,
+     'checkpoint-compact-local-action');
+    if(!midpoint&&actor.action?.phase==='using'&&actor.action.elapsed>=.6){
+     midpoint=snapshotIndependentHousehold(root);
+     // A real active native snapshot, explicitly NOT an admissible public save.
+     const rebuilt=makeRoot(midpoint);
+     nativeEqual(midpoint,snapshotIndependentHousehold(rebuilt),'compact-local-midpoint');
+     if(reload){root=rebuilt;actor=savedResidentActor(root,id);}
+    }
+   }
+   assert(!actor.action&&walking>0&&using>0&&midpoint&&steps<400&&
+    actor.event.endsWith(' — готово'),'checkpoint-compact-local-completion');
+   assert(!equal(start,actor.position)&&actor.needs[needKey]>initialNeed&&
+    (actionId!=='toilet'||actor.needs.bladder===100),'checkpoint-compact-local-benefit');
+   const after=snapshotIndependentHousehold(root),bytes=JSON.stringify({kind:CHECKPOINT_KIND,schema:1,layout:after});
+   const checked=validateCompactOwnerCheckpointBytes(bytes,{topology,address});
+   assert(checked.ok,checked.reason||'checkpoint-compact-local-inverse');
+   const expected=copy(s);
+   // Native leisure may settle a recurring task. No other shared/global
+   // subsystem may mutate during this local-only qualification interval.
+   expected.actionQueues=copy(after.shared.actionQueues);
+   if(actionId==='sofa')expected.recurringTasks=copy(after.shared.recurringTasks);
+   nativeEqual(expected,after.shared,'compact-local-shared-scope');
+   assert(after.shared.actionQueues.nextSeq===s.actionQueues.nextSeq+1&&
+    after.shared.actionQueues.byResident[id].length===0&&
+    after.shared.actionQueues.blockedByResident[id].length===0,'checkpoint-compact-local-fifo');
+   nativeEqual(before.people[id].identity,after.people[id].identity,'compact-local-identity');
+   nativeEqual(before.people[id].visual,after.people[id].visual,'compact-local-visual');
+   nativeEqual(before.linksByResident,after.linksByResident,'compact-local-membership');
+   return {layout:checked.layout,midpoint:freezeCheckpointLayout(midpoint),steps,walking,using,
+    initialNeed,finalNeed:actor.needs[needKey],start,end:copy(actor.position),event:actor.event};
+  }
+  const uninterrupted=run(false),resumed=run(true);
+  nativeEqual(uninterrupted,resumed,'compact-local-resume-parity');
+  return freezeCheckpointLayout({ok:true,qualificationOnly:true,...uninterrupted});
+ }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-compact-local-unqualified');}
 }
 function prepareCheckpointWrite(root,retainCityCandidate=false){
  try{
