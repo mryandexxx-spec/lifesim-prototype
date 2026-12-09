@@ -1,0 +1,123 @@
+name: WORLD-04 B3.2 R1 canonical owner payroll qualification
+on:
+  push:
+    branches: [diagnostic/world-04-b3-owner-r1]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [base, step, sequence, rollover, durable, career]
+    env:
+      WORLD_GROUP: ${{ matrix.group }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '19cc9fd94e6c47b975cca89750828948cb5b9a3f'
+          fetch-depth: 4
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Exact candidate identity and unchanged shared contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '19cc9fd94e6c47b975cca89750828948cb5b9a3f'
+          test "$(git rev-parse 'HEAD^{tree}')" = '28ec8d92e5a582e7184d84238f7caf6bfbddc231'
+          test "$(git rev-parse HEAD^)" = '804eab786b74556a31778124d83e2c13192f3c34'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git rev-parse HEAD^1^1)" = '740d617ac8556a523d512711c2fecd139d1578a0'
+          test "$(git rev-parse HEAD^1^2)" = '0b06b6e1c23e6e643d3f8d5b912d4e8cb6321026'
+          git merge-base --is-ancestor d231d480c6725101d5499d771fbf05212f938f03 HEAD
+          test "$(node --version)" = v22.23.5
+          node scripts/ci-guard.mjs
+          node --check src/resident-activity-runtime.js
+          node --check src/independent-migration-stage.js
+          node --check src/city/city3-owner-state.js
+          node --check src/city/persisted-state.js
+          node --check src/city/city3-envelope.js
+          node --check src/city/persistence-session.js
+          node --check tests/world-04-b1-owner-state.test.js
+          node --check tests/world-04-b3-owner-binding.test.js
+      - name: Install existing locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify exhaustive disjoint test plan and run bounded owner group
+        if: matrix.group != 'career'
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const source=fs.readFileSync('tests/world-04-b1-owner-state.test.js','utf8');
+          const names=Array.from(source.matchAll(/^test\('([^']+)',/gm),m=>m[1]);
+          assert.equal(names.length,51);
+          assert.equal(new Set(names).size,51);
+          assert.equal(Array.from(source.matchAll(/^\s*test\(/gm)).length,51);
+          const specs=[
+            ['base', '^WORLD-04 (?:B1 |B2b\\.[23] |B2c\\.[3-8] )',34],
+            ['step', '^WORLD-04 B2c\\.(?:9|10) ',5],
+            ['sequence', '^WORLD-04 B2c\\.(?:11|12|13|14|15|16) ',7],
+            ['rollover', '^WORLD-04 B2c\\.(?:17|18|19) ',3],
+            ['durable', '^WORLD-04 B2c\\.(?:20|21) ',2]
+          ];
+          for(const [group,pattern,count] of specs)assert.equal(names.filter(n=>new RegExp(pattern).test(n)).length,count,group);
+          for(const name of names)assert.equal(specs.filter(([,p])=>new RegExp(p).test(name)).length,1,name);
+          const [group,pattern,count]=specs.find(([g])=>g===process.env.WORLD_GROUP);
+          const selected=names.filter(n=>new RegExp(pattern).test(n));
+          fs.writeFileSync(process.env.RUNNER_TEMP+'/world-plan.json',JSON.stringify({group,pattern,count,names,selected}));
+          console.log('WORLD_B32_R1_PLAN '+JSON.stringify({group,count,allOwnerTests:names.length,selected}));
+          JS
+          pattern="$(node -p "require(process.env.RUNNER_TEMP+'/world-plan.json').pattern")"
+          timeout 160s node --test --test-reporter=tap --test-name-pattern="$pattern" tests/world-04-b1-owner-state.test.js | tee "$RUNNER_TEMP/world-owner.tap"
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const plan=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+'/world-plan.json','utf8'));
+          const tap=fs.readFileSync(process.env.RUNNER_TEMP+'/world-owner.tap','utf8');
+          const passed=[],excluded=[];
+          for(const m of tap.matchAll(/^(ok|not ok) \d+ - (.+)$/gm)){
+            const [,status,title]=m;
+            assert.equal(status,'ok',title);
+            const skip=title.match(/^(.*?) # SKIP(?: .*)?$/);
+            if(skip){assert.ok(plan.names.includes(skip[1])&&!plan.selected.includes(skip[1]),title);excluded.push(skip[1]);continue;}
+            assert.ok(plan.selected.includes(title),title);
+            passed.push(title);
+          }
+          assert.deepEqual(passed.sort(),[...plan.selected].sort());
+          assert.equal(new Set(excluded).size,excluded.length);
+          assert.match(tap,/^# fail 0$/m);
+          assert.match(tap,/^# cancelled 0$/m);
+          assert.match(tap,/^# todo 0$/m);
+          console.log('WORLD_B32_R1_OWNER_RECEIPT '+JSON.stringify({group:plan.group,passed:passed.length,excluded:excluded.length,selected:passed}));
+          JS
+      - name: All direct career, persistence and payroll files
+        if: matrix.group == 'career'
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 160s node --test --test-reporter=tap tests/world-04-b3-owner-binding.test.js tests/world-04-b2a-migration.test.js tests/world-02-save-bound.test.js tests/world-03-native-integration.test.js tests/browser-startup-graph.test.js tests/world-04-b3-career-policy.test.js tests/w3c-discipline.test.js tests/w1b3b1-career-growth.test.js tests/career-save-inverse.test.js tests/cas-01-6-careers.test.js tests/world-02-b2-phases.test.js | tee "$RUNNER_TEMP/world-career.tap"
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const paths=['world-04-b3-owner-binding','world-04-b2a-migration','world-02-save-bound','world-03-native-integration','browser-startup-graph','world-04-b3-career-policy','w3c-discipline','w1b3b1-career-growth','career-save-inverse','cas-01-6-careers','world-02-b2-phases'];
+          const expected=paths.flatMap(p=>Array.from(fs.readFileSync('tests/'+p+'.test.js','utf8').matchAll(/^test\('([^']+)',/gm),m=>m[1]));
+          assert.equal(expected.length,84);assert.equal(new Set(expected).size,84);
+          const tap=fs.readFileSync(process.env.RUNNER_TEMP+'/world-career.tap','utf8');
+          const passed=Array.from(tap.matchAll(/^ok \d+ - (.+)$/gm),m=>m[1]);
+          assert.deepEqual(passed.sort(),expected.sort());
+          for(const [name,count] of [['tests',84],['pass',84],['fail',0],['cancelled',0],['skipped',0],['todo',0]])
+            assert.match(tap,new RegExp('^# '+name+' '+count+'$','m'));
+          assert.match(tap,/^# WORLD_B32_PAYROLL /m);assert.match(tap,/^# WORLD_B32_ATOMIC /m);
+          console.log('WORLD_B32_R1_CAREER_RECEIPT '+JSON.stringify({passed:passed.length,failed:0,skipped:0,newCases:7}));
+          JS
+      - name: Clean exact candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(git status --porcelain --untracked-files=all)"
