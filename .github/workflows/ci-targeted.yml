@@ -3217,9 +3217,11 @@ jobs:
           python3 -m http.server 8765 --directory site --bind 127.0.0.1 >/tmp/furniture-owner-http.log 2>&1 &
           sleep 2
           if [[ "$FURNITURE_SCOPE" == stop ]]; then
-            timeout 240s node tests/furniture-owner-integration-browser.mjs
-            timeout 180s node tests/furniture-crowd-browser.mjs
-            timeout 180s node tests/furniture-crowd-legacy-browser.mjs
+            probe_status=0
+            timeout 240s node tests/furniture-owner-integration-browser.mjs || probe_status=1
+            timeout 180s node tests/furniture-crowd-browser.mjs || probe_status=1
+            timeout 180s node tests/furniture-crowd-legacy-browser.mjs || probe_status=1
+            exit "$probe_status"
           else
             BROWSER_ENGINE=webkit timeout 240s node tests/furniture-attachments-browser.mjs
             BROWSER_ENGINE=webkit FURNITURE_CITY_ONLY=1 timeout 180s node tests/furniture-attachments-browser.mjs
