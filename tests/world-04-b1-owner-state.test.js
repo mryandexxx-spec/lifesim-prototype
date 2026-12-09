@@ -31,7 +31,7 @@ import {enqueueAction} from '../src/action-queue.js';
 import {calendarAt} from '../src/calendar-core.js';
 import {advanceSportsWorld} from '../src/sports-league.js';
 import {SPORTS_SEASON_DAYS} from '../src/sports-catalog.js';
-import {progressHouseholdBills,BILL_PERIOD_DAYS} from '../src/household-bills.js';
+import {newHouseholdBills,progressHouseholdBills,BILL_PERIOD_DAYS} from '../src/household-bills.js';
 
 const copy=x=>JSON.parse(JSON.stringify(x));
 const ok=x=>{assert.equal(x?.ok,true,x?.reason);return x;};
@@ -1761,4 +1761,120 @@ test('WORLD-04 B2c.18 native manual care survives weekly bill and league season 
  assert.equal(s.state,selected);assert.equal(s.meta,meta);assert.equal(ok(s.exportBound()).text,bytes);
  assert.equal(x.f.storage.getItem('source'),source);assert.equal(x.f.storage.getItem('bound'),bytes);assert.equal(x.f.writes(),writes);
  console.log('WORLD_B2C18_BOUNDARY '+JSON.stringify({before:at,after:next.clock.minutes,date:civil.iso,owners:3,activeManualNeighbors:2,controlledBillsIssued:1,neighborBillsIssued:0,seasonAdvance:1,physicalWrites:0}));
+});
+
+test('WORLD-04 B2c.19 native completion and continuing use at midnight issue only the due owner bills',async t=>{
+ // Calibrate real native action length; choose the synthetic V1 ingress
+ // clock so the final native care tick crosses midnight. No action elapsed
+ // override, teleport, changed need or coarse tick. The older bill epoch is
+ // a separately authored synthetic native predecessor, not a claim that the
+ // compact family actually lived seven simulated days.
+ const boundary=BILL_PERIOD_DAYS*1440;
+ async function make(at,both){
+  const seed=copy(newHousehold('2026-04-20'));seed.minutes=at;
+  const root=loadHousehold(seed);setHouseholdAutonomy(root,false);
+  advanceSportsWorld(root);progressHouseholdBills(root,at-.3,at);
+  const x=await draftResidenceFixture(t,root),s=x.session,reqs=[];
+  const selected=[[x.ids[0],'sage-cottage','toilet'],[x.ids[1],'birch-court','sofa']];
+  for(const [id,lotId,actionId] of selected.slice(0,both?2:1)){
+   const p=ok(s.prepareResidence(s.state,{id,lotId}));ok(s.commitResidence(p.preview,{confirmed:true}));
+   reqs.push({address:{householdId:p.summary.householdId,dwellingId:p.summary.dwellingId,lotId},id,actionId});
+  }
+  const bytes=ok(s.exportBound()).text,read=ok(parseCity3Envelope(bytes,top));
+  const neighbors=reqs.map(req=>{
+   const {address,id,actionId}=req,before=read.layouts[address.householdId];
+   const geometry=ok(createProspectiveResidentialGeometry(top,address.lotId)).geometry;
+   const native=createIndependentSoloHousehold(before);
+   native.world=ok(restoreCompactResidentialWorld(before.shared.world,geometry)).world;
+   assert.equal(enableIndependentIntegratedRuntime(native,{autonomy:false}),true);
+   assert.deepEqual(snapshotIndependentHousehold(native),before);
+   if(actionId==='toilet'){
+    native.householdBills=newHouseholdBills(0);
+    progressHouseholdBills(native,at-.3,at);
+    assert.equal(native.householdBills.lastIssuedCycle,0);
+    assert.equal(native.householdBills.lastReminderCycle,1);
+   }
+   assert.ok(enqueueAction(native.actionQueues,id,{type:'object',actionId,targetInstanceId:'compact-'+actionId+'-1'}));
+   const starts=dispatchAdditionalResidentQueues(native),actor=savedResidentActor(native,id);
+   assert.equal(starts.length,1);assert.equal(starts[0].residentId,id);
+   assert.equal(actor.action?.id,actionId);assert.equal(actor.action.phase,'walking');
+   return {...req,native,actor};
+  });
+  return {x,s,bytes,read,neighbors};
+ }
+ const calibration=await make(boundary-120-.15,false);
+ const sample=calibration.neighbors[0];let steps=0,used=false;
+ for(;steps<400&&sample.actor.action;steps++){
+  advanceHouseholdRuntime(sample.native,.3);
+  if(sample.actor.action?.phase==='using')used=true;
+ }
+ assert.ok(used&&steps>1&&steps<400);
+ assert.equal(sample.actor.action,null);assert.ok(sample.actor.event.endsWith(' — готово'));
+ const at=boundary-(steps-.5)*.3,f=await make(at,true),{x,s,bytes,read,neighbors}=f;
+ const hid=top.mapping.householdId,selected=s.state,meta=s.meta,source=x.f.storage.getItem('source'),writes=x.f.writes();
+ const controlled=nativeFromLayout(read.layouts[hid],top.spatial),owner=captureNativeEffectOwner(controlled,top);
+ const [due,notDue]=neighbors;
+ const firstSeq=due.native.actionQueues.nextSeq,secondSeq=notDue.native.actionQueues.nextSeq;
+ for(let i=1;i<steps;i++){
+  advanceHouseholdRuntime(controlled,.3,null,owner);
+  for(const n of neighbors)advanceHouseholdRuntime(n.native,.3);
+  assert.ok(due.actor.action,'toilet must remain active until calibrated last tick');
+ }
+ assert.ok(controlled.minutes<boundary&&controlled.minutes+.3>=boundary);
+ assert.equal(due.actor.action?.phase,'using');assert.equal(notDue.actor.action?.phase,'using');
+ assert.equal(due.native.householdBills.activatedDayIndex,0);
+ assert.equal(notDue.native.householdBills.activatedDayIndex,BILL_PERIOD_DAYS-1);
+ const layouts={[hid]:snapshotIndependentHousehold(controlled)};
+ for(const n of neighbors){
+  const layout=snapshotIndependentHousehold(n.native);
+  assert.equal(layout.clock.minutes,controlled.minutes);
+  layouts[n.address.householdId]=ok(validateCompactOwnerCheckpointBytes(JSON.stringify({kind:'mob-independent-checkpoint',schema:1,layout}),{topology:top,address:n.address})).layout;
+ }
+ const built=ok(projectCityOwnerLayouts(x.source,JSON.stringify(selected),layouts,top));
+ const image=ok(prepareCity3CurrentEnvelope(bytes,built.bytes,top));
+ const predecessor=ok(parseCity3Envelope(image.bytes,top)),old=predecessor.envelope.state;
+ assert.deepEqual(predecessor.layouts,layouts);
+ const expected={},counts={},billCounts={};
+ for(const [id,native,token] of [[hid,controlled,owner],...neighbors.map(n=>[n.address.householdId,n.native,undefined])]){
+  const events=advanceHouseholdRuntime(native,.3,null,token);
+  expected[id]=snapshotIndependentHousehold(native);counts[id]=events?.length??0;
+  billCounts[id]=events.filter(e=>e.type==='bill-issued').length;
+ }
+ assert.equal(billCounts[hid],1);
+ assert.equal(billCounts[due.address.householdId],1);
+ assert.equal(billCounts[notDue.address.householdId],0);
+ assert.equal(due.actor.action,null);assert.ok(due.actor.event.endsWith(' — готово'));
+ assert.equal(due.actor.needs.bladder,100);
+ assert.equal(notDue.actor.action?.phase,'using');
+ const run=()=>ok(projectCity3CompactCareDayRolloverStep(x.source,JSON.stringify(old),top));
+ const result=run(),next=result.state;
+ assert.deepEqual(result.layouts,expected);assert.deepEqual(result.summary.eventCounts,counts);
+ assert.equal(result.summary.owners,3);assert.equal(next.clock.minutes,old.clock.minutes+.3);
+ assert.equal(Math.floor(next.clock.minutes/1440),BILL_PERIOD_DAYS);
+ for(const [id,l] of Object.entries(result.layouts)){
+  assert.deepEqual(l.shared.shop,layouts[id].shared.shop);
+  assert.deepEqual(l.shared.financialHistory,layouts[id].shared.financialHistory);
+  assert.equal(l.shared.householdBills.lastIssuedCycle,layouts[id].shared.householdBills.lastIssuedCycle+billCounts[id]);
+  assert.equal(l.shared.householdBills.lastPaidCycle,layouts[id].shared.householdBills.lastPaidCycle);
+  assert.deepEqual(l.shared.sportsWorld,next.systems.sportsWorld);
+ }
+ const done=result.layouts[due.address.householdId],ongoing=result.layouts[notDue.address.householdId];
+ assert.equal(done.people[due.id].actor.action,null);
+ assert.equal(ongoing.people[notDue.id].actor.action.phase,'using');
+ assert.ok(ongoing.people[notDue.id].actor.action.elapsed>layouts[notDue.address.householdId].people[notDue.id].actor.action.elapsed);
+ assert.equal(done.shared.actionQueues.nextSeq,firstSeq);assert.equal(ongoing.shared.actionQueues.nextSeq,secondSeq);
+ const encoded=ok(prepareCity3CurrentEnvelope(image.bytes,result.bytes,top)),cold=ok(parseCity3Envelope(encoded.bytes,top));
+ assert.deepEqual(cold.layouts,result.layouts);assert.deepEqual(cold.envelope.state,next);
+ assert.equal(run().bytes,result.bytes);
+ // A normal subsequent same-day tick cannot replay the completed toilet
+ // or either bill receipt; the original selected session is still untouched.
+ const after=ok(projectCity3CompactCareStep(x.source,result.bytes,top));
+ assert.equal(after.layouts[due.address.householdId].people[due.id].actor.action,null);
+ for(const id of Object.keys(result.layouts)){
+  assert.deepEqual(after.layouts[id].shared.householdBills,result.layouts[id].shared.householdBills);
+  assert.deepEqual(after.layouts[id].shared.financialHistory,result.layouts[id].shared.financialHistory);
+ }
+ assert.equal(s.state,selected);assert.equal(s.meta,meta);assert.equal(ok(s.exportBound()).text,bytes);
+ assert.equal(x.f.storage.getItem('source'),source);assert.equal(x.f.storage.getItem('bound'),bytes);assert.equal(x.f.writes(),writes);
+ console.log('WORLD_B2C19_COMPLETION '+JSON.stringify({calibratedSteps:steps,before:old.clock.minutes,after:next.clock.minutes,owners:3,completedManualNeighbors:1,continuingManualNeighbors:1,controlledBillsIssued:1,establishedNeighborBillsIssued:1,newNeighborBillsIssued:0,physicalWrites:0,syntheticBillEpoch:true}));
 });
