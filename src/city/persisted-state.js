@@ -6,7 +6,7 @@
 import {BUILD_LOT,BUILD_STEP} from '../construction.js';
 import {restoreFinancialHistory} from '../finance-ledger.js';
 import {snapshotIndependentHousehold,isIndependentIntegratedHousehold} from '../resident-registry.js';
-import {restoreIndependentCheckpointBytes,validateCompactOwnerCheckpointBytes,prepareIndependentCheckpointMigration,takeIndependentCheckpointEncodingProof,upgradeIndependentCheckpointForTravel} from '../independent-migration-stage.js';
+import {restoreIndependentCheckpointBytes,validateCompactOwnerCheckpointBytes,takeVerifiedCompactCareOutput,prepareIndependentCheckpointMigration,takeIndependentCheckpointEncodingProof,upgradeIndependentCheckpointForTravel} from '../independent-migration-stage.js';
 import {spatialCatalogSnapshot,spatialHomeLotId} from './spatial.js';
 import {spatialContext} from './spatial-context.js';
 import {createCityCatalog,catalogSnapshot,getDistrict,getLot,resolveLegacyLot} from './catalog.js';
@@ -168,15 +168,18 @@ export function createCityBinding(catalog,mapping,spatial=null){
     return success({binding});
   });
 }
-function strictLayout(layout,binding){
+function strictLayout(layout,binding,careResult=null,diagnostics=null){
   const {spatial,compactTopology}=readBinding(binding);
   jsonTree(layout);
   requireValue(exact(layout,LAYOUT_KEYS)&&layout.schema===binding.schema,'city-native-layout');
   const bytes=encoded({kind:'mob-independent-checkpoint',schema:layout.schema,layout},NATIVE_LIMIT,'city-native-size');
   if(compactTopology){
-    const checked=validateCompactOwnerCheckpointBytes(bytes,{topology:compactTopology,address:binding.mapping});
+    const context={topology:compactTopology,address:binding.mapping};
+    const proof=careResult===null?null:takeVerifiedCompactCareOutput(careResult,bytes,context);
+    const checked=proof??validateCompactOwnerCheckpointBytes(bytes,context);
     requireValue(checked.ok,checked.reason||'city-compact-native-invalid');
     requireValue(equal(layout,checked.layout),'city-native-inverse');
+    if(diagnostics)diagnostics.reused=proof!==null;
     return checked;
   }
   const checked=restoreIndependentCheckpointBytes(bytes,{spatial});
@@ -764,11 +767,13 @@ export function city3ProjectionPartitionInput(state){
 export function partitionDetachedOwnerSlice(bytes,catalog,address,topology=null){
   return partitionDetachedOwnerSliceImpl(bytes,catalog,address,topology,false);
 }
-/** Produces a newly strictly restored slice, never accepts a caller proof. */
-export function partitionDetachedOwnerSliceForCity3Projection(bytes,catalog,address,topology=null){
-  return partitionDetachedOwnerSliceImpl(bytes,catalog,address,topology,true);
+/** Produces a strictly restored slice. Only an exact, consumed, internally
+ * minted care-output result can replace the FIRST redundant native inverse;
+ * partition inverse, all scope checks and the cold fallback remain mandatory. */
+export function partitionDetachedOwnerSliceForCity3Projection(bytes,catalog,address,topology=null,careResult=null){
+  return partitionDetachedOwnerSliceImpl(bytes,catalog,address,topology,true,careResult);
 }
-function partitionDetachedOwnerSliceImpl(bytes,catalog,address,topology,projectionOrder){
+function partitionDetachedOwnerSliceImpl(bytes,catalog,address,topology,projectionOrder,careResult=null){
   return guarded(()=>{
     const {binding,intake}=detachedOwnerSliceContext(catalog,address,topology);
     if(readBinding(binding).compactTopology){
@@ -776,9 +781,12 @@ function partitionDetachedOwnerSliceImpl(bytes,catalog,address,topology,projecti
       const raw=JSON.parse(bytes);
       requireValue(exact(raw,['kind','schema','layout'])&&raw.kind==='mob-independent-checkpoint'&&raw.schema===1&&
         raw.layout?.schema===1,'city-owner-slice-inverse');
-      const checked=strictLayout(raw.layout,binding),partition=partitionLayout(checked.layout,binding,intake);
+      const diagnostics={reused:false};
+      const checked=strictLayout(raw.layout,binding,projectionOrder?careResult:null,diagnostics);
+      const partition=partitionLayout(checked.layout,binding,intake);
       const state=projectionOrder?city3ProjectionPartitionInput(partition):partition;
-      return ownerSliceResult(state,restorePartition(state,binding,intake));
+      const result=ownerSliceResult(state,restorePartition(state,binding,intake));
+      return projectionOrder&&careResult!==null?success({...result,verifiedCompactInputReused:diagnostics.reused}):result;
     }
     const decoded=restoreIndependentCheckpointBytes(bytes);
     requireValue(decoded.ok,decoded.reason||'city-owner-slice-native');

@@ -17,7 +17,7 @@ import {catalogSnapshot,createCityCatalog} from '../src/city/catalog.js';
 import {acceptCareerOffer} from '../src/career-job-board.js';
 import {residentIdsForSimulation,setIndependentHouseholdControls} from '../src/resident-activity-runtime.js';
 import {snapshotIndependentHousehold,savedResidentActor} from '../src/resident-registry.js';
-import {prepareIndependentCheckpointWrite,restoreIndependentCheckpointBytes,validateCompactOwnerCheckpointBytes,beginDetachedCompactCareWorkset} from '../src/independent-migration-stage.js';
+import {prepareIndependentCheckpointWrite,restoreIndependentCheckpointBytes,validateCompactOwnerCheckpointBytes,beginDetachedCompactCareWorkset,takeVerifiedCompactCareOutput} from '../src/independent-migration-stage.js';
 import {partitionDetachedOwnerSlice,restoreDetachedOwnerSlice,partitionNativeCheckpoint,sameDetachedOwnerSliceNativeInput,sameCityPartitionNativeInput,city3ProjectionPartitionInput,partitionDetachedOwnerSliceForCity3Projection} from '../src/city/persisted-state.js';
 import {previewNativeDestination,enqueueNativeTravel,dispatchNativeTravel} from '../src/city/spatial-runtime.js';
 import {spatialEdge,spatialPortal,canEnterSpatialLot} from '../src/city/spatial.js';
@@ -1465,6 +1465,11 @@ test('WORLD-04 B2c.13 transient native workset matches every cold step for three
  console.log('WORLD_B2C13_WORKSET '+JSON.stringify({steps:3,owners:3,coldProjectionMs,worksetProjectionMs}));
  console.log('WORLD_B2C14_REUSE '+JSON.stringify({steps:3,owners:3,verifiedSlicesReused,coldSlicesRestored,coldProjectionMs,worksetProjectionMs}));
  assert.ok(verifiedSlicesReused>0,'must demonstrate actual redundant inverse elimination');
+ const verifiedCompactInputsReused=actual.reduce((n,x)=>n+x.diagnostics.verifiedCompactInputsReused,0);
+ const coldCompactInputsRestored=actual.reduce((n,x)=>n+x.diagnostics.coldCompactInputsRestored,0);
+ assert.equal(verifiedCompactInputsReused+coldCompactInputsRestored,6);
+ console.log('WORLD_B2C15_REUSE '+JSON.stringify({steps:3,compactOwners:2,verifiedCompactInputsReused,coldCompactInputsRestored,coldProjectionMs,worksetProjectionMs}));
+ assert.ok(verifiedCompactInputsReused>0,'must demonstrate actual compact output inverse reuse');
 });
 
 test('WORLD-04 B2c.14 exact partition input comparator refuses value and native order changes without minting a root',async t=>{
@@ -1504,4 +1509,39 @@ test('WORLD-04 B2c.14 exact partition input comparator refuses value and native 
  assert.equal(origCompare({},{}).ok,false);
  const changedOrigin=copy(old);changedOrigin.clock.minutes+=.3;
  assert.equal(ok(origCompare(old,changedOrigin)).same,false);
+});
+
+test('WORLD-04 B2c.15 exact native output proof is one-use and wrong bytes, identity or address fall back to strict inverse',async t=>{
+ const f=await careStepSessionFixture(t),{householdId,dwellingId,lotId}=f.req,address={householdId,dwellingId,lotId};
+ const initial=f.start.parsed.layouts[householdId];
+ const serialize=layout=>JSON.stringify({kind:'mob-independent-checkpoint',schema:layout.schema,layout});
+ const raw=serialize(initial),after=initial.clock.minutes+.3;
+ const expected=ok(projectCity3CompactCareStep(f.start.parsed.envelope.recovery.bytes,JSON.stringify(f.start.parsed.envelope.state),top));
+ const sports=expected.state.systems.sportsWorld;
+ const make=()=>{
+  const workset=ok(beginDetachedCompactCareWorkset(raw,{topology:top,address}));
+  try{return ok(workset.next(after,sports));}finally{workset.close();}
+ };
+ const stepped=make(),bytes=serialize(stepped.layout),context={topology:top,address};
+ assert.equal(stepped.root,undefined);
+ assert.equal(takeVerifiedCompactCareOutput({...stepped},bytes,context),null);
+ const wrong=make();
+ assert.equal(takeVerifiedCompactCareOutput(wrong,bytes,{topology:top,address:{...address,lotId:'birch-court'}}),null);
+ assert.equal(takeVerifiedCompactCareOutput(wrong,bytes,context),null);
+ const reordered=make(),changed=copy(reordered.layout);
+ changed.people[changed.selectedId].actor.needs=Object.fromEntries(Object.entries(changed.people[changed.selectedId].actor.needs).reverse());
+ assert.deepEqual(changed,reordered.layout);
+ assert.notEqual(serialize(changed),serialize(reordered.layout));
+ assert.equal(takeVerifiedCompactCareOutput(reordered,serialize(changed),context),null);
+ assert.equal(takeVerifiedCompactCareOutput(reordered,serialize(reordered.layout),context),null);
+ const cold=ok(partitionDetachedOwnerSliceForCity3Projection(bytes,top.catalog,address,top));
+ const reused=ok(partitionDetachedOwnerSliceForCity3Projection(bytes,top.catalog,address,top,stepped));
+ assert.equal(reused.verifiedCompactInputReused,true);
+ assert.equal(reused.root,undefined);
+ const {verifiedCompactInputReused:flag,...transport}=reused;
+ assert.equal(JSON.stringify(transport),JSON.stringify(cold));
+ assert.equal(takeVerifiedCompactCareOutput(stepped,bytes,context),null);
+ const fallback=ok(partitionDetachedOwnerSliceForCity3Projection(bytes,top.catalog,address,top,stepped));
+ assert.equal(fallback.verifiedCompactInputReused,false);
+ assert.equal(JSON.stringify(fallback.layout),JSON.stringify(cold.layout));
 });

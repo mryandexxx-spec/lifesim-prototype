@@ -359,7 +359,7 @@ export function projectCityOwnerLayouts(sourceBytes,previousStateBytes,layouts,t
 /** Only called with the exact checked predecessor from this module's
  * current detached computation; caller-supplied layouts still get the
  * entire new-state partition/native inverse and bounds checks. */
-function projectCheckedOwnerLayouts(parsed,previous,layouts,topology,catalog,stats=null){
+function projectCheckedOwnerLayouts(parsed,previous,layouts,topology,catalog,stats=null,careResults=null){
  const trusted=checkedOwnerStates.get(previous);
  need(trusted?.topology===topology&&trusted.catalog===catalog,'city3-checked-predecessor');
  const old=previous.state,ids=sorted(Object.keys(old.households));
@@ -374,8 +374,13 @@ function projectCheckedOwnerLayouts(parsed,previous,layouts,topology,catalog,sta
    slice=originSlice(parsed,stats?city3ProjectionPartitionInput(made.state):made.state);
   }else{
    const bytes=JSON.stringify({kind:'mob-independent-checkpoint',schema:layout.schema,layout});
-   const partition=stats?partitionDetachedOwnerSliceForCity3Projection:partitionDetachedOwnerSlice;
-   slice={address,...ok(partition(bytes,catalog,address,topology))};
+   if(stats){
+    const result=ok(partitionDetachedOwnerSliceForCity3Projection(bytes,catalog,address,topology,careResults?.get(hid)??null));
+    if(result.verifiedCompactInputReused===true)stats.careReused++;
+    else stats.careCold++;
+    const {verifiedCompactInputReused:_,...transport}=result;
+    slice={address,...transport};
+   }else slice={address,...ok(partitionDetachedOwnerSlice(bytes,catalog,address,topology))};
   }
   same(slice.layout,layout,'city3-projected-native-inverse');
   slices.push(slice);
@@ -561,7 +566,7 @@ function advanceCheckedCareStep(previous,topology,projectLayouts,working=null){
  same(controlled.clock,{...old.clock,minutes:after},'city3-care-step-clock');
  for(const key of ['calendar','socialGraph','artMarket'])
   same(controlled.shared[key],s[key],'city3-care-step-global-domain');
- const layouts={[hid]:controlled},counts={[hid]:events?.length??0};
+ const layouts={[hid]:controlled},counts={[hid]:events?.length??0},careResults=working?new Map():null;
  for(const id of ids){
   if(id===hid)continue;
   const address=addressOf(old,id),local=previous.layouts[id];
@@ -582,8 +587,9 @@ function advanceCheckedCareStep(previous,topology,projectLayouts,working=null){
   need(stepped.ok,'city3-care-step-'+(stepped.reason??'neighbor-unqualified'));
   same(stepped.layout.clock,controlled.clock,'city3-care-step-clock');
   layouts[id]=stepped.layout;counts[id]=stepped.eventCount;
+  if(careResults)careResults.set(id,stepped);
  }
- const made=projectLayouts(layouts);
+ const made=projectLayouts(layouts,careResults);
  same(made.layouts,layouts,'city3-care-step-inverse');
  same(made.state.clock,controlled.clock,'city3-care-step-clock');
  return {made,summary:freeze({qualificationOnly:true,steps:1,owners:ids.length,minutes:.3,eventCounts:counts})};
@@ -617,13 +623,14 @@ export function beginCity3CompactCareSequence(sourceBytes,previousStateBytes,top
    busy=true;
    try{
     const result=guarded(()=>{
-     const stats={reused:0,cold:0};
-     const {made,summary}=advanceCheckedCareStep(previous,context,layouts=>
-      projectCheckedOwnerLayouts(parsed,previous,layouts,context,catalog,stats),working);
+     const stats={reused:0,cold:0,careReused:0,careCold:0};
+     const {made,summary}=advanceCheckedCareStep(previous,context,(layouts,careResults)=>
+      projectCheckedOwnerLayouts(parsed,previous,layouts,context,catalog,stats,careResults),working);
      previous=made;remaining--;
      if(remaining===0)release();
      return Object.freeze({ok:true,state:made.state,layouts:made.layouts,summary,
-      diagnostics:Object.freeze({verifiedSlicesReused:stats.reused,coldSlicesRestored:stats.cold})});
+      diagnostics:Object.freeze({verifiedSlicesReused:stats.reused,coldSlicesRestored:stats.cold,
+       verifiedCompactInputsReused:stats.careReused,coldCompactInputsRestored:stats.careCold})});
     });
     if(!result.ok)release();
     return result;

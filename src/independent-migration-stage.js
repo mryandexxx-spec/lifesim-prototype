@@ -685,7 +685,19 @@ function requireCompactCareStepScope(before,address,after){
   s.homeMarket?.orders?.length===0&&s.kitchen?.deliveries?.length===0&&s.kitchen?.pantryDeliveries?.length===0,
   'checkpoint-compact-step-scope');
 }
-function stepCompactCareRoot(root,geometry,before,{topology,address,after,sportsWorld}){
+// B2c.15: one-use, read-only transport proof from the same strict native
+// output inverse. No executable root, lease or write authority is retained.
+const compactCareOutputProofs=new WeakMap();
+export function takeVerifiedCompactCareOutput(result,raw,{topology,address}={}){
+ const meta=compactCareOutputProofs.get(result);
+ if(!meta)return null;
+ compactCareOutputProofs.delete(result);
+ if(typeof raw!=='string'||raw!==meta.raw||topology?.ok!==true||
+  topology.catalog!==meta.catalog||topology.spatial!==meta.spatial||
+  !equal(topology.mapping,meta.mapping)||!equal(address,meta.address))return null;
+ return meta.proof;
+}
+function stepCompactCareRoot(root,geometry,before,{topology,address,after,sportsWorld},retainProof=false){
  const s=before.shared,id=before.selectedId,events=[];
  tickDetachedCompactCareAtClock(root,geometry,after,sportsWorld,events);
  const layout=snapshotIndependentHousehold(root);
@@ -699,9 +711,14 @@ function stepCompactCareRoot(root,geometry,before,{topology,address,after,sports
  nativeEqual(before.people[id].visual,layout.people[id].visual,'compact-step-visual');
  for(const key of ['kind','schema','autonomyEnabled','selectedId','activeDwellingId','nextResidentSerial','linksByResident','kinship'])
   nativeEqual(before[key],layout[key],'compact-step-'+key);
- const checked=validateCompactOwnerCheckpointBytes(JSON.stringify({kind:CHECKPOINT_KIND,schema:1,layout}),{topology,address});
+ const raw=JSON.stringify({kind:CHECKPOINT_KIND,schema:1,layout});
+ const checked=validateCompactOwnerCheckpointBytes(raw,{topology,address});
  assert(checked.ok,checked.reason||'checkpoint-compact-step-inverse');
- return freezeCheckpointLayout({ok:true,layout:checked.layout,eventCount:events.length});
+ const result=freezeCheckpointLayout({ok:true,layout:checked.layout,eventCount:events.length});
+ if(retainProof)compactCareOutputProofs.set(result,Object.freeze({raw,proof:checked,
+  catalog:topology.catalog,spatial:topology.spatial,mapping:freezeCheckpointLayout(copy(topology.mapping)),
+  address:freezeCheckpointLayout(copy(address))}));
+ return result;
 }
 export function advanceCompactCareOwnerAtCityClock(raw,{topology,address,after,sportsWorld}={}){
  try{
@@ -738,7 +755,7 @@ export function beginDetachedCompactCareWorkset(raw,{topology,address}={}){
    try{
     requireCompactCareStepScope(before,owner,after);
     nativeEqual(before,snapshotIndependentHousehold(root),'compact-workset-predecessor');
-    const next=stepCompactCareRoot(root,geometry,before,{topology:context,address:owner,after,sportsWorld});
+    const next=stepCompactCareRoot(root,geometry,before,{topology:context,address:owner,after,sportsWorld},true);
     before=next.layout;remaining--;
     if(remaining===0)close();
     return next;
