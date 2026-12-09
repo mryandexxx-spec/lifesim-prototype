@@ -1,0 +1,42 @@
+name: WORLD-04 B2c.7 bounded native compact care lifecycle qualification
+on:
+  push:
+    branches: [diagnostic/world-04-b2c7-r1]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '8ff5e7dcc7a58062877d73c26ae1e015353d5ed1'
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Exact candidate identity and unchanged shared contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '8ff5e7dcc7a58062877d73c26ae1e015353d5ed1'
+          test "$(git rev-parse 'HEAD^{tree}')" = '38a2a8df635b5dcbe76ef2cc257fcc295283d03e'
+          test "$(git rev-parse HEAD^)" = 'eba21107fd5fe04fc68aeed2819b277425e298e1'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          node --version
+          test "$(node --version)" = v22.23.5
+          node scripts/ci-guard.mjs
+          node --check src/city/city3-owner-state.js
+          node --check src/independent-migration-stage.js
+          node --check tests/world-04-b1-owner-state.test.js
+          git diff --stat HEAD^ HEAD
+      - name: Install existing locked dependencies for startup graph verification
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Native compact local care and affected regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 160s node --test tests/world-04-b2c-geometry.test.js tests/f5a-construction.test.js tests/f5a-navigation.test.js tests/f5b2-openings.test.js tests/f5b3-starter-native.test.js tests/f5c2-exteriors.test.js tests/f5d2-furnished-room.test.js tests/lot-a.test.js tests/lot-b2.test.js tests/lot-b3.test.js tests/lot-d2a.test.js tests/navigation.test.js tests/world-03-neighborhood.test.js tests/world-03-native-integration.test.js tests/world-04-b1-owner-state.test.js tests/world-04-b2a-migration.test.js tests/world-02-save-bound.test.js tests/world-02-b3-effects.test.js tests/world-02-economy.test.js tests/world-02-command-queue.test.js tests/career-save-inverse.test.js tests/cas-late-admission.test.js tests/browser-startup-graph.test.js
+          test -z "$(git status --porcelain --untracked-files=all)"
