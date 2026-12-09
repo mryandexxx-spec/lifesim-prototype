@@ -460,9 +460,11 @@ export function constructionWallAlongSegment(world,from,to){
       begin=Math.max(0,Math.min(a,b));end=Math.min(1,Math.max(a,b));
       if(begin>end)continue;
     }
-    const normal=(wall.horizontal?from.z:from.x)-wall.normal,
-      change=(wall.horizontal?to.z-from.z:to.x-from.x),
-      a=normal+change*begin,b=normal+change*end;
+    const first=wall.horizontal?from.z:from.x,last=wall.horizontal?to.z:to.x;
+    // Preserve actual endpoints: first+(last-first) can round a legal open
+    // normal face one ulp inside. Interior cuts use native world coordinates.
+    const normalAt=t=>(t===0?first:t===1?last:first+(last-first)*t)-wall.normal,
+      a=normalAt(begin),b=normalAt(end);
     if(Math.max(a,b)>-half&&Math.min(a,b)<half)return true;
   }
   return false;

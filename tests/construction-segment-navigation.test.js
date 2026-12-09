@@ -54,8 +54,19 @@ test('native wall normal faces remain open for exact parallel and endpoint-only 
  assert.equal(constructionWallAt(w,a.x,a.z),false);assert.equal(wall(w,a,b),false);assert.equal(wall(w,b,a),false);
  assert.equal(wall(w,{x:15,z:half-1e-9},{x:17,z:half-1e-9}),true);
  assert.equal(wall(w,{x:16,z:half+1},{x:16,z:half}),false,'normal face contact only');
+  assert.equal(wall(w,{x:16,z:half},{x:16,z:half+1}),false,'reverse normal face contact');
  assert.equal(wall(w,{x:16,z:half},{x:16,z:half-.1}),true,'entering open interior');
  assert.equal(wall(w,a,a),false);
+ const horizontal=room(),vertical=edit(room(),{type:'wall',from:{x:16,z:-.5},to:{x:16,z:.5}});
+ for(const [owner,p,q] of [[horizontal,{x:16,z:-2+half+1},{x:16,z:-2+half}],
+  [vertical,{x:16+half+1,z:0},{x:16+half,z:0}]]){
+  const expected=constructionWallAt(owner,q.x,q.z); // Native float point, not an idealized decimal boundary.
+  assert.equal(wall(owner,p,q),expected,'nonzero wall normal endpoint');assert.equal(wall(owner,q,p),expected,'nonzero reverse endpoint');
+ }
+ const interior=edit(room(),{type:'wall',from:{x:15,z:0},to:{x:15.5,z:0}});
+ for(const [p,q,expected] of [[{x:14.5,z:1},{x:16,z:-1},true],[{x:14.5,z:half},{x:16,z:half},false]]){
+  assert.equal(wall(interior,p,q),expected,'interior tangent cuts');assert.equal(wall(interior,q,p),expected,'reverse interior cuts');
+ }
 });
 test('native horizontal vertical and co-located structural cells retain their collision ownership',()=>{
  const base=room();
