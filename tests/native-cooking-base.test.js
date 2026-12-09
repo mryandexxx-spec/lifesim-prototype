@@ -9,7 +9,7 @@ import vm from 'node:vm';
 import {newHousehold} from '../src/household.js';
 import {activeResidentActor} from '../src/resident-registry.js';
 import {hasFittedPrep} from '../src/prep-board-visual.mjs';
-import {kitchenMotionFrame,nativeStandingKitchenPrefab} from '../src/a5-kitchen-motion.mjs';
+import {hasFittedCookware,kitchenMotionFrame,nativeStandingKitchenPrefab} from '../src/a5-kitchen-motion.mjs';
 import {WASH_WORKSPACE,washProfileForSku} from '../src/wash-workspace.mjs';
 
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
@@ -21,7 +21,6 @@ function pureFunction(path,name){
  assert.ok(match,'missing actual helper '+name);
  return vm.runInNewContext('('+match[1]+')');
 }
-const hasFittedCookware=pureFunction('src/a5-kitchen-motion.mjs','hasFittedCookware');
 const playLegacyClipImmediately=pureFunction('src/meshy-visual-policy.js','playLegacyClipImmediately');
 const frames=(sku='stove.copper',targetId='stove-a',elapsed=3)=>({kind:'cook',frame:{sku,targetId,elapsed}});
 
@@ -302,3 +301,4 @@ for(const who of ['alex','mira'])for(const sku of ['sink.farm','sink.steel'])tes
  f.update({preferred:true,paused:true,actionId:null,kitchenFrame:null});
  assert.equal(f.state.cookBaseTargetId,null);assert.equal(f.model.anim.speed,1);
 });
+

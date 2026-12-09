@@ -1,3 +1,4 @@
+import {fittedCookProfile} from './cook-workspace-profile.mjs';
 /** Render-only kitchen choreography. Real native actions and installed
  * furniture geometry own all targets; the shared two-bone solver owns reach.
  * No kitchen stock, time, XP, movement or persisted fields are changed.
@@ -27,7 +28,7 @@ export const COPPER_COOKWARE=Object.freeze({
 // Both measured stove surfaces use this exact accepted pot and grasp.
 // Other cookers retain their existing presentation until separately qualified.
 export function hasFittedCookware(sku){
- return sku==='stove.copper'||sku==='stove.modern';
+ return fittedCookProfile(sku)!==null;
 }
 // Cooking-only contact section in metres after the immutable spoon scale.
 // The source shaft is bounded by these half extents; retain a 6 mm bone

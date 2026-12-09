@@ -129,12 +129,13 @@ function topAt(faces,p){
  * @param {Array<number>|{x:number,y:number,z:number}} center Actual pot origin/axis.
  * @returns {object} Fail-closed receipt. A caller must require `ok === true`.
  */
-export function measureModernStoveContact(stoveFaces,potFaces,center){
+// Default preserves the exact modern gate; QA callers pin their own measured triangle count.
+export function measureModernStoveContact(stoveFaces,potFaces,center,expectedStoveTriangles=MODERN_STOVE_CONTACT_LIMITS.stoveTriangles){
  const receipt={ok:false,validInput:false,reasons:[],
   meshes:{stoveTriangles:Array.isArray(stoveFaces)?stoveFaces.length:0,potTriangles:Array.isArray(potFaces)?potFaces.length:0},
   crossings:null,ordering:null,support:null};
  const fail=reason=>{receipt.reasons.push(reason);return receipt;};
- if(receipt.meshes.stoveTriangles!==MODERN_STOVE_CONTACT_LIMITS.stoveTriangles)return fail('stove-triangle-count');
+ if(!Number.isInteger(expectedStoveTriangles)||expectedStoveTriangles<1||receipt.meshes.stoveTriangles!==expectedStoveTriangles)return fail('stove-triangle-count');
  if(receipt.meshes.potTriangles!==MODERN_STOVE_CONTACT_LIMITS.potTriangles)return fail('pot-triangle-count');
  const axis=point3(center),stove=prepare(stoveFaces),pot=prepare(potFaces);
  if(!axis||!stove||!pot)return fail('missing-nonfinite-or-degenerate-geometry');
@@ -200,3 +201,4 @@ export function measureModernStoveContact(stoveFaces,potFaces,center){
  receipt.ok=receipt.reasons.length===0;
  return receipt;
 }
+
