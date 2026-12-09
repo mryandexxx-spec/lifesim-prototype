@@ -13,6 +13,10 @@ import {indexPopulationIdentities} from '../population-directory.js';
 import {MAX_PEOPLE,MAX_PAIRS} from '../social-graph.js';
 import {prepareCompactDraftResidenceLayout} from '../independent-migration-stage.js';
 import {normalizeLibrarySchema} from '../character-library.js';
+import {createProspectiveResidentialGeometry,restoreCompactResidentialWorld,compactNativeLotView} from './native-lot.js';
+import {furnitureActionApproach,resolveActionFurniture} from '../furniture-catalog.js';
+import {BED_SLOTS} from '../bed-layout.js';
+import {furniturePoint} from '../furniture-transform.js';
 
 const own=(o,k)=>Object.hasOwn(o,k);
 const record=o=>o!==null&&typeof o==='object'&&!Array.isArray(o)&&Object.getPrototypeOf(o)===Object.prototype;
@@ -32,6 +36,8 @@ const GLOBAL_SYSTEMS=['calendar','sportsWorld','socialGraph','artMarket'];
 const LOCAL_SYSTEMS=['career','recruitment','actionQueues','travelGroups'];
 const ALLOC=[['career','nextEmploymentId'],['recruitment','nextApplicationId']];
 const STATE_LIMIT=8_000_000;
+// Detached snapshot provenance only; not a current storage lease or command capability.
+const checkedOwnerStates=new WeakMap();
 function jsonTree(o,depth=0,budget={nodes:0}){
  need(++budget.nodes<=500000&&depth<=40,'city3-json-bounds');
  if(o===null||typeof o==='boolean')return;
@@ -291,7 +297,9 @@ function checkState(state,parsed,catalog,topology){
  // through another household's private lot.
  need(!controlledLotConflict(slices.find(s=>s.address.householdId===origin).layout,
   topology.spatial,foreignOccupiedLots(canonical)),'city3-private-lot-conflict');
- return Object.freeze({ok:true,state:freeze(copy(state)),layouts:freeze(Object.fromEntries(slices.map(s=>[s.address.householdId,copy(s.layout)])))});
+ const result=Object.freeze({ok:true,state:freeze(copy(state)),layouts:freeze(Object.fromEntries(slices.map(s=>[s.address.householdId,copy(s.layout)])))});
+ checkedOwnerStates.set(result,{topology,catalog});
+ return result;
 }
 function decode(bytes){need(typeof bytes==='string'&&bytes.length<=STATE_LIMIT,'city3-state-size');let x;try{x=JSON.parse(bytes);}catch{throw Error('city3-state-json');}return x;}
 /** Pure assembly from strict native data, not a population or save command. */
@@ -402,5 +410,53 @@ export function projectCity3DraftResidence(sourceBytes,previousStateBytes,topolo
   need(!own(next.registry.characterLibrary?.profilesById??{},id),'city3-residence-duplicate-profile');
   return Object.freeze({ok:true,state:next,bytes:JSON.stringify(next),layouts:checked.layouts,
    summary:freeze({id,...address,qualificationOnly:true,credits:0})});
+ });
+}
+
+/** B2c.6: internal detached own-home planning context for a validated compact
+ * resident. No executable root, current-storage authority, player command,
+ * save capability or private map/UI projection. The scheduler must later
+ * bind this snapshot to its actual selected transaction before executing.
+ * The three-part address and resident identity are checked against canonical
+ * ownership, not the public preview or a fabricated legacy mapping.
+ */
+export function captureCity3CompactHome(verified,request){
+ return guarded(()=>{
+  const trusted=checkedOwnerStates.get(verified);
+  need(trusted&&exact(request,['householdId','dwellingId','lotId','residentId'])&&
+   Object.values(request).every(v=>typeof v==='string'&&v.length>0),'city3-compact-home-context');
+  const {state,layouts}=verified,{householdId:hid,dwellingId:did,lotId:lid,residentId:id}=request;
+  need(hid!==state.control.householdId&&own(state.households,hid),'city3-compact-home-owner');
+  const address=addressOf(state,hid),layout=layouts[hid];
+  need(address.dwellingId===did&&address.lotId===lid&&layout?.activeDwellingId===did&&layout.schema===1,
+   'city3-compact-home-address');
+  need(own(state.registry.identityHistoryOwner,id)&&state.registry.identityHistoryOwner[id]===hid&&
+   own(layout.people,id)&&layout.linksByResident[id]?.dwellingId===did&&
+   state.registry.linksByResident[id]?.dwellingId===did&&state.people[id]?.clock?.kind==='shared',
+   'city3-compact-home-resident');
+  const made=ok(createProspectiveResidentialGeometry(trusted.topology,lid));
+  const world=ok(restoreCompactResidentialWorld(layout.shared.world,made.geometry)).world;
+  const local=compactNativeLotView(made.geometry,world),position=layout.people[id].actor.position;
+  need(local&&local.localRoute(position,position)!==null,'city3-compact-home-position');
+  const owner=freeze({schema:1,cityId:trusted.catalog.cityId,...address});
+  const planFurniture=target=>guarded(()=>{
+   need(exact(target,['lotId','kind','id','actionId','slot'])&&target.lotId===lid&&target.kind==='furniture'&&
+    typeof target.id==='string'&&typeof target.actionId==='string','city3-compact-home-target');
+   const item=resolveActionFurniture(world,target.actionId,target.id);
+   need(item&&local.target({lotId:lid,kind:'furniture',id:target.id}),'city3-compact-home-target');
+   let approach;
+   if(target.actionId==='bed'){
+    need(typeof target.slot==='string'&&own(BED_SLOTS,target.slot),'city3-compact-home-slot');
+    const p=furniturePoint(world,'bed',BED_SLOTS[target.slot].approach,target.id);
+    approach=p&&{x:p.x,z:p.z};
+   }else{
+    need(target.slot===null,'city3-compact-home-slot');
+    approach=furnitureActionApproach(world,target.actionId,target.id);
+   }
+   const route=approach&&local.localRoute(position,approach);
+   need(route,'city3-compact-home-route');
+   return freeze({ok:true,residentId:id,owner,target:copy(target),approach,route});
+  });
+  return Object.freeze({ok:true,residentId:id,owner,planFurniture});
  });
 }
