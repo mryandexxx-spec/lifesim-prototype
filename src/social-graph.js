@@ -230,6 +230,14 @@ function restoreTrustCredit(raw,lastAt){
   for(const key of creditCategories)if(Object.hasOwn(raw,key)&&raw[key]===day)out[key]=day;
   return out;
 }
+// Match the existing optional save shape at the committed pair's own time.
+// Negative/observed/derived events must not leave expired daily metadata.
+function canonicalizeTrustCredit(pair){
+  if(!Object.hasOwn(pair,'trustCredit'))return;
+  const credit=restoreTrustCredit(pair.trustCredit,pair.lastAt);
+  if(Object.keys(credit).length)pair.trustCredit=credit;
+  else delete pair.trustCredit;
+}
 function settleDirectedTrust(pair,event,before){
   const type=event.type,day=Math.floor(event.at/DAY);
   const delta=weights[type]?.trust??0;
@@ -342,6 +350,7 @@ function recordWitnessedJealousy(graph,source,partnerId,witnessId){
     actorId:witnessId,targetId:partnerId,causeSeq:source.seq};
   pair.events.push(receipt);pair.events=pair.events.slice(-EVENT_LIMIT);
   pair.lastAt=Math.max(pair.lastAt??0,source.at);
+  canonicalizeTrustCredit(pair);
   expectation.jealousy=clamp((expectation.jealousy??0)+24,0,100);
   pair.views[witnessId].trust=clamp(pair.views[witnessId].trust-8,0,100);
   pair.views[witnessId].tension=clamp(pair.views[witnessId].tension+10,0,100);
@@ -447,6 +456,7 @@ export function applySocialEvent(graph,event,{observedViews=null,settleTrust=fal
   recordCommunication(pair,receipt);
   if(romanceEvent)recordRomanceReceipt(graph,pair,receipt);
   pair.lastAt=event.at;
+  canonicalizeTrustCredit(pair);
   pair.revision++;
   recompute(pair);
   if(['romance.flirt','romance.tender','romance.kiss','romance.intimacy']
