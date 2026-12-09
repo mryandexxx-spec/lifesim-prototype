@@ -1,0 +1,44 @@
+name: WORLD-04 B2c.9 bounded common-clock compact care step qualification
+on:
+  push:
+    branches: [diagnostic/world-04-b2c9-r1]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '3a07896a878fcfc4de64bdd75d349be557d335c9'
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Exact candidate identity and unchanged shared contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '3a07896a878fcfc4de64bdd75d349be557d335c9'
+          test "$(git rev-parse 'HEAD^{tree}')" = 'ee4959823aba2d39d26c353ec7031ec6163934bb'
+          test "$(git rev-parse HEAD^)" = '3eef06a482ef1e13c26f88ba01d0f994f65956b5'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          node --version
+          test "$(node --version)" = v22.23.5
+          node scripts/ci-guard.mjs
+          node --check src/resident-activity-runtime.js
+          node --check src/city/city3-envelope.js
+          node --check src/city/city3-owner-state.js
+          node --check src/independent-migration-stage.js
+          node --check tests/world-04-b1-owner-state.test.js
+          git diff --stat HEAD^ HEAD
+      - name: Install existing locked dependencies for startup graph verification
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Native common-clock care step and affected regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 160s node --test tests/world-04-b2c-geometry.test.js tests/f5a-construction.test.js tests/f5a-navigation.test.js tests/f5b2-openings.test.js tests/f5b3-starter-native.test.js tests/f5c2-exteriors.test.js tests/f5d2-furnished-room.test.js tests/lot-a.test.js tests/lot-b2.test.js tests/lot-b3.test.js tests/lot-d2a.test.js tests/navigation.test.js tests/world-03-neighborhood.test.js tests/world-03-native-integration.test.js tests/world-04-b1-owner-state.test.js tests/world-04-b2a-migration.test.js tests/world-02-save-bound.test.js tests/world-02-b3-effects.test.js tests/world-02-economy.test.js tests/world-02-command-queue.test.js tests/career-save-inverse.test.js tests/cas-late-admission.test.js tests/browser-startup-graph.test.js tests/world-02-b2-phases.test.js
+          test -z "$(git status --porcelain --untracked-files=all)"
