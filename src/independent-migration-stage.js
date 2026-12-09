@@ -9,7 +9,7 @@ import {projectEconomyIntent,adoptEconomyIntent} from './city/economy-owner.js';
 import {inspectV1Save} from './qsk-09-save-safety.js';
 import {loadHousehold,newHousehold,setHouseholdAutonomy,advanceHouseholdRuntime} from './household.js';
 import {detachLoadedV1Household,reassembleLoadedV1Household,createIndependentSoloHousehold,createDetachedHouseholdIndex,savedResidentActor,snapshotIndependentHousehold,isIndependentIntegratedHousehold} from './resident-registry.js';
-import {enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions,ordinaryPersonalStopAllowed,ordinaryPersonalStopRelease,applyOrdinaryPersonalStop,playerPoolStopAllowed,applyPlayerPoolStop,dispatchAdditionalResidentQueues,tickAdditionalResidents,tickDetachedCompactCareAtClock,tickDetachedCompactCareerAtClock,tickDetachedCompactCareDayRolloverAtClock,tickIndependentSoloHousehold} from './resident-activity-runtime.js';
+import {enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions,ordinaryPersonalStopAllowed,ordinaryPersonalStopRelease,applyOrdinaryPersonalStop,playerPoolStopAllowed,applyPlayerPoolStop,dispatchAdditionalResidentQueues,tickAdditionalResidents,tickDetachedCompactCareAtClock,tickDetachedCompactCareerAtClock,tickDetachedCompactCareerDayRolloverAtClock,tickDetachedCompactCareDayRolloverAtClock,tickIndependentSoloHousehold} from './resident-activity-runtime.js';
 import {newActionQueues,restoreActionQueues,prepareQueueEdit,blockedActions,upgradeActionQueuesForTravel,restoreTravelActionQueues,enqueueAction} from './action-queue.js';
 import {spatialContext,residentAtHome} from './city/spatial-context.js';
 import {enqueueNativeTravel,cancelNativeTravel,parkAwayHomeHead,applyNativeTravelHandoff} from './city/spatial-runtime.js';
@@ -1972,14 +1972,20 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
 
 /** Detached protected career computation; canonical city ownership and the
  * selected transaction must be proven separately by its caller. */
-export function advanceCompactCareerOwnerAtCityClock(raw,{topology,address,after,sportsWorld}={}){
+export function advanceCompactCareerOwnerAtCityClock(raw,options={}){
+ return advanceCompactCareerOwnerAtCityClockImpl(raw,options,false);
+}
+export function advanceCompactCareerOwnerDayRolloverAtCityClock(raw,options={}){
+ return advanceCompactCareerOwnerAtCityClockImpl(raw,options,true);
+}
+function advanceCompactCareerOwnerAtCityClockImpl(raw,{topology,address,after,sportsWorld},rollover){
  try{
   const read=readCompactOwnerCheckpoint(raw,{topology,address});assert(read.ok,read.reason||'checkpoint-compact-career-input');
   const {root,geometry}=read,before=read.proof.layout,id=before.selectedId;
   assert(Object.keys(before.people).length===1&&before.linksByResident[id]?.dwellingId===address.dwellingId,
    'checkpoint-compact-career-scope');
   const cursor=captureNativeFinanceCursor(root),events=[];
-  tickDetachedCompactCareerAtClock(root,geometry,after,sportsWorld,events);
+  (rollover?tickDetachedCompactCareerDayRolloverAtClock:tickDetachedCompactCareerAtClock)(root,geometry,after,sportsWorld,events);
   scopeNativeFinanceSince(root,cursor,{cityId:topology.catalog.cityId,...address});
   const layout=snapshotIndependentHousehold(root),bytes=JSON.stringify({kind:CHECKPOINT_KIND,schema:1,layout});
   const checked=validateCompactOwnerCheckpointBytes(bytes,{topology,address});assert(checked.ok,checked.reason||'checkpoint-compact-career-output');

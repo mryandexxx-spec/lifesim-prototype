@@ -1776,10 +1776,16 @@ function tickDetachedCompactCareAtClockImpl(root,geometry,after,sportsWorld,even
 /** Closed career-only phase. The City3 caller binds its actual owner;
  * this function grants no city/session/write authority. */
 export function tickDetachedCompactCareerAtClock(root,geometry,after,sportsWorld,eventSink){
+ return tickDetachedCompactCareerAtClockImpl(root,geometry,after,sportsWorld,eventSink,false);
+}
+export function tickDetachedCompactCareerDayRolloverAtClock(root,geometry,after,sportsWorld,eventSink){
+ return tickDetachedCompactCareerAtClockImpl(root,geometry,after,sportsWorld,eventSink,true);
+}
+function tickDetachedCompactCareerAtClockImpl(root,geometry,after,sportsWorld,eventSink,rollover){
  const ids=nativeSoloIds(root),id=ids[0],actor=savedAdditionalActor(root,id),q=root.actionQueues;
  if(!isIndependentIntegratedHousehold(root)||spatialContext(root)||!compactNativeLotView(geometry,root.world)||
   ids.length!==1||!actor||actor.action||actor.activitySession||root.paused||root.autonomy.enabled||
-  after!==root.minutes+.3||gameDayIndex(root.minutes)!==gameDayIndex(after)||
+  after!==root.minutes+.3||gameDayIndex(root.minutes)+(rollover?1:0)!==gameDayIndex(after)||
   !root.careerSystem?.byResident?.[id]||root.recruitmentSystem?.byResident?.[id]||
   root.socialAction||root.additionalSocial||root.phoneCalls?.active||root.sportsSharedWatch?.active||
   root.familyPlans?.mealTracks?.length||q?.byResident?.[id]?.length||q?.blockedByResident?.[id]?.length||

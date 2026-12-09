@@ -9,7 +9,7 @@ import {spatialContext} from './spatial-context.js';
 import {loadHousehold,newHousehold} from '../household.js';
 import {inspectV1Save} from '../qsk-09-save-safety.js';
 import {createCityBinding,createCityLegacyIntake,parseCityEnvelope,encodeCityEnvelope,readCitySourceFence,nativeRecoveryMaterial,upgradeCityEnvelopeForTravel} from './persisted-state.js';
-import {prepareCity3InitialEnvelope,parseCity3InitialEnvelope,parseCity3Envelope,prepareCity3CurrentEnvelope,prepareCity3DraftResidenceEnvelope,prepareCity3CompactCareStep,prepareCity3CareerStep,prepareCity3CompactCareDayRolloverStep,prepareCity3CompactCareBatch,CITY3_CARE_BATCH_STEPS} from './city3-envelope.js';
+import {prepareCity3InitialEnvelope,parseCity3InitialEnvelope,parseCity3Envelope,prepareCity3CurrentEnvelope,prepareCity3DraftResidenceEnvelope,prepareCity3CompactCareStep,prepareCity3CareerStep,prepareCity3CareerDayRollover,prepareCity3CompactCareDayRolloverStep,prepareCity3CompactCareBatch,CITY3_CARE_BATCH_STEPS} from './city3-envelope.js';
 import {projectCityOwnerLayouts,deriveCity3ControlledAccess} from './city3-owner-state.js';
 import {previewNativeDestination} from './spatial-runtime.js';
 import {catalogSnapshot} from './catalog.js';
@@ -489,7 +489,7 @@ export function openCity3StorageSession(storage,{sourceKey,key,lease,...options}
      const fresh=checkPair();if(!fresh.ok)return fresh;
      if(argCount!==1)return fail('city3-care-step-request',{writeState:'not-attempted'});
      if(expectedState!==current.envelope.state)return fail('stale-city3-state',{writeState:'not-attempted'});
-     const project=kind==='career-step'?prepareCity3CareerStep:kind==='care-batch'?prepareCity3CompactCareBatch:
+     const project=kind==='career-rollover'?prepareCity3CareerDayRollover:kind==='career-step'?prepareCity3CareerStep:kind==='care-batch'?prepareCity3CompactCareBatch:
       kind==='care-rollover'?prepareCity3CompactCareDayRolloverStep:
       kind==='care-step'?prepareCity3CompactCareStep:null;
      if(!project)return fail('city3-care-step-request',{writeState:'not-attempted'});
@@ -586,6 +586,12 @@ export function openCity3StorageSession(storage,{sourceKey,key,lease,...options}
    commitCareDayRollover(preview){
     if(arguments.length!==1)return fail('city3-care-step-request',{writeState:'not-attempted'});
     return commitPreview(preview,'care-rollover');
+   },
+   prepareCareerDayRollover(expectedState){return prepareCareOperation(expectedState,'career-rollover',arguments.length);},
+   cancelCareerDayRollover(preview){return previews.get(preview)?.kind==='career-rollover'&&previews.delete(preview);},
+   commitCareerDayRollover(preview){
+    if(arguments.length!==1)return fail('city3-care-step-request',{writeState:'not-attempted'});
+    return commitPreview(preview,'career-rollover');
    },
    prepareCareerStep(expectedState){return prepareCareOperation(expectedState,'career-step',arguments.length);},
    cancelCareerStep(preview){return previews.get(preview)?.kind==='career-step'&&previews.delete(preview);},

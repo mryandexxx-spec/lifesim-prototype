@@ -11,7 +11,7 @@ import {createSpatialGeometry,spatialPortal,spatialEdge,canEnterSpatialLot} from
 import {createPopulationDirectory} from '../population-directory.js';
 import {indexPopulationIdentities} from '../population-directory.js';
 import {MAX_PEOPLE,MAX_PAIRS} from '../social-graph.js';
-import {prepareCompactDraftResidenceLayout,qualifyCompactLocalAction,restoreIndependentCheckpointBytes,advanceCompactCareOwnerAtCityClock,advanceCompactCareerOwnerAtCityClock,advanceCompactCareOwnerDayRolloverAtCityClock,beginDetachedCompactCareWorkset} from '../independent-migration-stage.js';
+import {prepareCompactDraftResidenceLayout,qualifyCompactLocalAction,restoreIndependentCheckpointBytes,advanceCompactCareOwnerAtCityClock,advanceCompactCareerOwnerAtCityClock,advanceCompactCareerOwnerDayRolloverAtCityClock,advanceCompactCareOwnerDayRolloverAtCityClock,beginDetachedCompactCareWorkset} from '../independent-migration-stage.js';
 import {advanceHouseholdRuntime} from '../household.js';
 import {snapshotIndependentHousehold} from '../resident-registry.js';
 import {captureNativeEffectOwner} from './native-effect-owner.js';
@@ -681,12 +681,18 @@ export function readCity3CareerPolicy(verified,policy){
  * subset, policy or replacement layout; every role comes from canonical state.
  * No installed timer or enrollment. One native city clock/league invocation. */
 export function projectCity3CareerStep(sourceBytes,previousStateBytes,topology,catalog=topology?.catalog){
+ return projectCity3CareerStepImpl(sourceBytes,previousStateBytes,topology,catalog,false);
+}
+export function projectCity3CareerDayRollover(sourceBytes,previousStateBytes,topology,catalog=topology?.catalog){
+ return projectCity3CareerStepImpl(sourceBytes,previousStateBytes,topology,catalog,true);
+}
+function projectCity3CareerStepImpl(sourceBytes,previousStateBytes,topology,catalog,rollover){
  return guarded(()=>{
   const parsed=selected(sourceBytes,topology),previous=checkState(decode(previousStateBytes),parsed,catalog,topology);
   need(catalog===topology.catalog,'city3-career-catalog');
   const old=previous.state,ids=sorted(Object.keys(old.households)),hid=old.control.householdId;
   const before=old.clock.minutes,after=before+.3;
-  need(!old.clock.paused&&ids.length>=2&&ids.length<=4&&Math.floor(before/1440)===Math.floor(after/1440),
+  need(!old.clock.paused&&ids.length>=2&&ids.length<=4&&Math.floor(before/1440)+(rollover?1:0)===Math.floor(after/1440),
    'city3-career-step-scope');
   const policies=new Map(ids.map(id=>{
    const request={householdId:id,...addressOf(old,id)},made=ok(captureCity3CareerPolicy(previous,request));
@@ -708,7 +714,7 @@ export function projectCity3CareerStep(sourceBytes,previousStateBytes,topology,c
    if(id===hid)continue;
    need(policies.get(id).disposition==='protected','city3-career-policy-owner');
    const local=previous.layouts[id],address=addressOf(old,id);
-   const stepped=ok(advanceCompactCareerOwnerAtCityClock(JSON.stringify({kind:'mob-independent-checkpoint',schema:local.schema,layout:local}),
+   const stepped=ok((rollover?advanceCompactCareerOwnerDayRolloverAtCityClock:advanceCompactCareerOwnerAtCityClock)(JSON.stringify({kind:'mob-independent-checkpoint',schema:local.schema,layout:local}),
     {topology,address,after,sportsWorld:controlled.shared.sportsWorld}));
    layouts[id]=stepped.layout;counts[id]=stepped.eventCount;
   }

@@ -6,7 +6,7 @@ import {proposeCharacterCreation} from '../src/character-library.js';
 import {createNeighborhoodTopology} from '../src/city/neighborhood-content.js';
 import {openIndependentStorageSession,restoreIndependentCheckpointBytes,validateCompactOwnerCheckpointBytes} from '../src/independent-migration-stage.js';
 import {captureCityMigration,prepareCityMigration,commitCityMigration,prepareCity3InitialMigration,commitCity3InitialMigration,acquireSaveLease,releaseSaveLease,openCity3StorageSession,captureCity3Recovery,recordRecoveryExport,previewCity3RecoveryRestore,commitCity3RecoveryRestore} from '../src/city/persistence-session.js';
-import {parseCity3Envelope,prepareCity3CurrentEnvelope,prepareCity3CareerStep} from '../src/city/city3-envelope.js';
+import {parseCity3Envelope,prepareCity3CurrentEnvelope,prepareCity3CareerStep,prepareCity3CareerDayRollover} from '../src/city/city3-envelope.js';
 import {projectCityOwnerLayouts,projectCity3CareerStep,restoreCityOwnerState,captureCity3CareerPolicy,readCity3CareerPolicy} from '../src/city/city3-owner-state.js';
 import {snapshotIndependentHousehold,createIndependentSoloHousehold} from '../src/resident-registry.js';
 import {enableIndependentIntegratedRuntime} from '../src/resident-activity-runtime.js';
@@ -31,7 +31,7 @@ const ok=x=>{assert.equal(x?.ok,true,x?.reason);return x;};
 const no=(r,reason)=>{assert.equal(r.ok,false);if(reason)assert.equal(r.reason,reason);};
 const top=ok(createNeighborhoodTopology()),hid=top.mapping.householdId;
 function native(layout,spatial=null){return ok(restoreIndependentCheckpointBytes(JSON.stringify({kind:'mob-independent-checkpoint',schema:layout.schema,layout}),{spatial})).root;}
-async function fixture(t){
+async function fixture(t,rollover=false){
  const seed=copy(newHousehold('2026-11-23'));seed.minutes=900.15;seed.otherSim.minutes=900.15;
  let r=loadHousehold(seed);setHouseholdAutonomy(r,false);const ids=[];
  for(const name of ['Employed','Waiting']){
@@ -62,12 +62,13 @@ async function fixture(t){
   root.careerSystem=ok(acceptCareerOffer(root,id,'editorial')).careerSystem;next=root.careerSystem.nextEmploymentId;
  }
  const end=nextCareerShift(a.calendar,a.careerSystem.byResident.alex,a.minutes).end;
+ const stop=rollover?Math.ceil(a.minutes/1440)*1440:end;
  const owner=captureNativeEffectOwner(a,top);let steps=0;
- while(a.minutes<end-.3){
+ while(a.minutes<stop-.3){
   assert.ok(++steps<3000);advanceHouseholdRuntime(a,.3,null,owner);advanceHouseholdRuntime(b,.3);
  }
  assert.equal(a.careerSystem.byResident.alex.currentShift.phase,'working');assert.equal(b.careerSystem.byResident[ids[0]].currentShift.phase,'working');
- assert.ok(a.minutes<end&&a.minutes+.3>=end);
+ assert.ok(a.minutes<stop&&a.minutes+.3>=stop);
  const layouts={[hid]:snapshotIndependentHousehold(a),[address.householdId]:snapshotIndependentHousehold(b)};
  const built=ok(projectCityOwnerLayouts(source,JSON.stringify(session.state),layouts,top));
  const initial=ok(prepareCity3CurrentEnvelope(bytes,built.bytes,top));
@@ -235,4 +236,48 @@ test('WORLD-04 B3.2 two independently valid same-employment work proofs cannot e
  const rows={...f.layouts,[f.address.householdId]:snapshotIndependentHousehold(b)};
  ok(validateCompactOwnerCheckpointBytes(JSON.stringify({kind:'mob-independent-checkpoint',schema:1,layout:rows[f.address.householdId]}),{topology:top,address:f.address}));
  no(projectCityOwnerLayouts(f.source,JSON.stringify(f.state),rows,top),'city3-employment-collision');
+});
+
+
+test('WORLD-04 B3.3 working owners cross midnight through distinct durable command with exact native day and league parity',async t=>{
+ const f=await fixture(t,true),old=f.state;
+ assert.equal(Math.floor(old.clock.minutes/1440),0);
+ const aEvents=advanceHouseholdRuntime(f.a,.3,null,f.owner),cursor=captureNativeFinanceCursor(f.b);
+ const bEvents=advanceHouseholdRuntime(f.b,.3);scopeNativeFinanceSince(f.b,cursor,{cityId:top.catalog.cityId,...f.address});
+ const expected=ok(prepareCity3CareerDayRollover(f.bytes,top));
+ assert.deepEqual(expected.parsed.layouts,{[hid]:snapshotIndependentHousehold(f.a),[f.address.householdId]:snapshotIndependentHousehold(f.b)});
+ assert.deepEqual(expected.summary.eventCounts,{[hid]:aEvents.length,[f.address.householdId]:bEvents.length});
+ assert.equal(Math.floor(expected.parsed.envelope.state.clock.minutes/1440),1);
+ no(prepareCity3CareerStep(f.bytes,top),'city3-career-step-scope');
+ no(prepareCity3CareerDayRollover(expected.bytes,top),'city3-career-step-scope');
+ for(const id of [hid,f.address.householdId]){
+  const layout=expected.parsed.layouts[id];assert.equal(layout.shared.gardenRoutine.dayIndex,1);
+  assert.deepEqual(layout.shared.financialHistory,f.layouts[id].shared.financialHistory);
+ }
+ const x=await open(t,f),s=x.session,meta=s.meta;
+ const cancel=ok(s.prepareCareerDayRollover(s.state));assert.equal(s.cancelCareerDayRollover(cancel.preview),true);
+ no(s.commitCareerDayRollover(cancel.preview),'invalid-city3-command-preview');
+ const p=ok(s.prepareCareerDayRollover(s.state)),stale=ok(s.prepareCareerDayRollover(s.state));
+ no(s.commitCareerStep(p.preview),'invalid-city3-command-preview');
+ ok(s.commitCareerDayRollover(p.preview));assert.equal(x.storage.pair().bound,expected.bytes);
+ no(s.commitCareerDayRollover(stale.preview),'stale-city3-command-preview');
+ assert.equal(s.meta.generation,meta.generation+1);assert.equal(x.storage.boundWrites(),1);assert.equal(x.storage.sourceWrites(),0);
+ assert.equal(s.retire(),true);const cold=x.reopen();assert.equal(cold.status,'ready',cold.reason);
+ assert.deepEqual(cold.state,expected.parsed.envelope.state);
+ const follow=ok(cold.prepareCareerStep(cold.state));ok(cold.commitCareerStep(follow.preview));
+ const after=ok(parseCity3Envelope(x.storage.pair().bound,top));
+ for(const id of [hid,f.address.householdId])assert.deepEqual(after.layouts[id].shared.financialHistory,expected.parsed.layouts[id].shared.financialHistory);
+ const y=await open(t,f),ys=y.session,yst=ys.state;
+ const quota=ok(ys.prepareCareerDayRollover(yst));y.storage.arm('quota');
+ no(ys.commitCareerDayRollover(quota.preview),'quota');assert.equal(ys.state,yst);assert.equal(y.storage.pair().bound,f.bytes);
+ y.storage.arm('after-throw');const uncertain=ok(ys.prepareCareerDayRollover(yst));
+ const failure=ys.commitCareerDayRollover(uncertain.preview);no(failure,'uncertain-write');
+ assert.equal(ys.state,yst);assert.equal(y.storage.pair().bound,expected.bytes);
+ const captured=ok(captureCity3Recovery(y.storage,{...y.options,witness:failure.witness}));
+ const receipt=ok(recordRecoveryExport(captured.capture)).receipt;
+ const recovery=ok(previewCity3RecoveryRestore(y.storage,{...y.options,exportReceipt:receipt,branchId:'bound-0'})).preview;
+ ok(commitCity3RecoveryRestore(recovery,{savedExportConfirmed:true}));y.storage.clear();
+ const recovered=y.reopen();assert.equal(recovered.status,'ready',recovered.reason);assert.deepEqual(recovered.state,expected.parsed.envelope.state);
+ assert.equal(y.storage.sourceWrites(),0);
+ console.log('WORLD_B33_ROLLOVER '+JSON.stringify({owners:2,working:2,day:1,clockSteps:1,leagueImages:1,boundWrites:1,generationDelta:1,coldMatches:true}));
 });
