@@ -9,7 +9,7 @@ import {spatialContext} from './spatial-context.js';
 import {loadHousehold,newHousehold} from '../household.js';
 import {inspectV1Save} from '../qsk-09-save-safety.js';
 import {createCityBinding,createCityLegacyIntake,parseCityEnvelope,encodeCityEnvelope,readCitySourceFence,nativeRecoveryMaterial,upgradeCityEnvelopeForTravel} from './persisted-state.js';
-import {prepareCity3InitialEnvelope,parseCity3InitialEnvelope,parseCity3Envelope,prepareCity3CurrentEnvelope,prepareCity3DraftResidenceEnvelope,prepareCity3CompactCareStep,prepareCity3CompactCareBatch,CITY3_CARE_BATCH_STEPS} from './city3-envelope.js';
+import {prepareCity3InitialEnvelope,parseCity3InitialEnvelope,parseCity3Envelope,prepareCity3CurrentEnvelope,prepareCity3DraftResidenceEnvelope,prepareCity3CompactCareStep,prepareCity3CompactCareDayRolloverStep,prepareCity3CompactCareBatch,CITY3_CARE_BATCH_STEPS} from './city3-envelope.js';
 import {projectCityOwnerLayouts,deriveCity3ControlledAccess} from './city3-owner-state.js';
 import {previewNativeDestination} from './spatial-runtime.js';
 import {catalogSnapshot} from './catalog.js';
@@ -489,7 +489,11 @@ export function openCity3StorageSession(storage,{sourceKey,key,lease,...options}
      const fresh=checkPair();if(!fresh.ok)return fresh;
      if(argCount!==1)return fail('city3-care-step-request',{writeState:'not-attempted'});
      if(expectedState!==current.envelope.state)return fail('stale-city3-state',{writeState:'not-attempted'});
-     const made=(kind==='care-batch'?prepareCity3CompactCareBatch:prepareCity3CompactCareStep)(outer,topology,topology.currentCatalog);
+     const project=kind==='care-batch'?prepareCity3CompactCareBatch:
+      kind==='care-rollover'?prepareCity3CompactCareDayRolloverStep:
+      kind==='care-step'?prepareCity3CompactCareStep:null;
+     if(!project)return fail('city3-care-step-request',{writeState:'not-attempted'});
+     const made=project(outer,topology,topology.currentCatalog);
      if(!made.ok)return {...made,writeState:'not-attempted'};
      if(made.parsed.source!==source)return fail('city3-care-step-inverse',{writeState:'not-attempted'});
      const still=checkPair();if(!still.ok)return still;
@@ -572,6 +576,16 @@ export function openCity3StorageSession(storage,{sourceKey,key,lease,...options}
    commitCareBatch(preview){
     if(arguments.length!==1)return fail('city3-care-step-request',{writeState:'not-attempted'});
     return commitPreview(preview,'care-batch');
+   },
+   /** B2c.20: distinct branded command; the same closed writer and
+    * recovery path. Ordinary care step/batch remain same-day only.
+    * Not wired into the installed scheduler or game.
+    */
+   prepareCareDayRollover(expectedState){return prepareCareOperation(expectedState,'care-rollover',arguments.length);},
+   cancelCareDayRollover(preview){return previews.get(preview)?.kind==='care-rollover'&&previews.delete(preview);},
+   commitCareDayRollover(preview){
+    if(arguments.length!==1)return fail('city3-care-step-request',{writeState:'not-attempted'});
+    return commitPreview(preview,'care-rollover');
    },
    cancelEconomy(preview){return previews.get(preview)?.kind==='economy'&&previews.delete(preview);},
    cancelResidence(preview){return previews.get(preview)?.kind==='residence'&&previews.delete(preview);},

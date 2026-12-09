@@ -26,7 +26,7 @@ import {ownedEffectKey} from '../src/city/effect-address.js';
 import {captureNativeEffectOwner} from '../src/city/native-effect-owner.js';
 import {captureEconomyIntent,projectEconomyIntent,adoptEconomyIntent} from '../src/city/economy-owner.js';
 import {homeMarketListing,proposeHomeDelivery} from '../src/marketplace-home.js';
-import {prepareCity3InitialEnvelope,parseCity3InitialEnvelope,parseCity3Envelope,prepareCity3CurrentEnvelope,prepareCity3DraftResidenceEnvelope,prepareCity3CompactCareStep} from '../src/city/city3-envelope.js';
+import {prepareCity3InitialEnvelope,parseCity3InitialEnvelope,parseCity3Envelope,prepareCity3CurrentEnvelope,prepareCity3DraftResidenceEnvelope,prepareCity3CompactCareStep,prepareCity3CompactCareDayRolloverStep} from '../src/city/city3-envelope.js';
 import {enqueueAction} from '../src/action-queue.js';
 import {calendarAt} from '../src/calendar-core.js';
 import {advanceSportsWorld} from '../src/sports-league.js';
@@ -1763,7 +1763,7 @@ test('WORLD-04 B2c.18 native manual care survives weekly bill and league season 
  console.log('WORLD_B2C18_BOUNDARY '+JSON.stringify({before:at,after:next.clock.minutes,date:civil.iso,owners:3,activeManualNeighbors:2,controlledBillsIssued:1,neighborBillsIssued:0,seasonAdvance:1,physicalWrites:0}));
 });
 
-test('WORLD-04 B2c.19 native completion and continuing use at midnight issue only the due owner bills',async t=>{
+async function midnightCompletionFixture(t){
  // Calibrate real native action length; choose the synthetic V1 ingress
  // clock so the final native care tick crosses midnight. No action elapsed
  // override, teleport, changed need or coarse tick. The older bill epoch is
@@ -1834,6 +1834,10 @@ test('WORLD-04 B2c.19 native completion and continuing use at midnight issue onl
  const image=ok(prepareCity3CurrentEnvelope(bytes,built.bytes,top));
  const predecessor=ok(parseCity3Envelope(image.bytes,top)),old=predecessor.envelope.state;
  assert.deepEqual(predecessor.layouts,layouts);
+ return {x,s,bytes,selected,meta,source,writes,hid,controlled,owner,neighbors,due,notDue,firstSeq,secondSeq,layouts,image,old,steps};
+}
+test('WORLD-04 B2c.19 native completion and continuing use at midnight issue only the due owner bills',async t=>{
+ const {x,s,bytes,selected,meta,source,writes,hid,controlled,owner,neighbors,due,notDue,firstSeq,secondSeq,layouts,image,old,steps}=await midnightCompletionFixture(t);
  const expected={},counts={},billCounts={};
  for(const [id,native,token] of [[hid,controlled,owner],...neighbors.map(n=>[n.address.householdId,n.native,undefined])]){
   const events=advanceHouseholdRuntime(native,.3,null,token);
@@ -1877,4 +1881,119 @@ test('WORLD-04 B2c.19 native completion and continuing use at midnight issue onl
  assert.equal(s.state,selected);assert.equal(s.meta,meta);assert.equal(ok(s.exportBound()).text,bytes);
  assert.equal(x.f.storage.getItem('source'),source);assert.equal(x.f.storage.getItem('bound'),bytes);assert.equal(x.f.writes(),writes);
  console.log('WORLD_B2C19_COMPLETION '+JSON.stringify({calibratedSteps:steps,before:old.clock.minutes,after:next.clock.minutes,owners:3,completedManualNeighbors:1,continuingManualNeighbors:1,controlledBillsIssued:1,establishedNeighborBillsIssued:1,newNeighborBillsIssued:0,physicalWrites:0,syntheticBillEpoch:true}));
+});
+
+test('WORLD-04 B2c.20 exact durable midnight rollover is a distinct atomic command with cold inverse and fault recovery',async t=>{
+ const f=await midnightCompletionFixture(t),initial=f.image.bytes,origin=f.old;
+ const projected=ok(projectCity3CompactCareDayRolloverStep(f.x.source,JSON.stringify(origin),top));
+ const expected=ok(prepareCity3CurrentEnvelope(initial,projected.bytes,top));
+ const pure=ok(prepareCity3CompactCareDayRolloverStep(initial,top));
+ assert.equal(pure.bytes,expected.bytes);assert.deepEqual(pure.summary,projected.summary);
+ const dueId=f.due.address.householdId,newId=f.notDue.address.householdId;
+ for(const id of Object.keys(projected.layouts)){
+  const a=f.layouts[id],b=projected.layouts[id],delta=id===newId?0:1;
+  assert.equal(b.shared.householdBills.lastIssuedCycle,a.shared.householdBills.lastIssuedCycle+delta);
+  assert.deepEqual(b.shared.financialHistory,a.shared.financialHistory);
+  assert.deepEqual(b.shared.shop,a.shared.shop);
+ }
+ assert.equal(projected.layouts[dueId].people[f.due.id].actor.action,null);
+ assert.equal(projected.layouts[newId].people[f.notDue.id].actor.action.phase,'using');
+ async function openFixture(bytes=initial){
+  const storage=memory({source:f.source,bound:bytes}),grant=await acquireSaveLease(lockProvider(),BOUND_KEY);
+  assert.equal(grant.status,'held');const lease=grant.lease;t.after(()=>releaseSaveLease(lease));
+  const options={...top,sourceKey:SOURCE_KEY,key:BOUND_KEY,lease};
+  const open=()=>openCity3StorageSession(storage,options),session=open();
+  assert.equal(session.status,'ready',session.reason);storage.arm();
+  return {storage,options,open,session,lease};
+ }
+ const x=await openFixture(),s=x.session,old=s.state,meta=s.meta;
+ refused(s.prepareCareStep(old),'city3-care-step-scope');
+ refused(s.prepareCareBatch(old),'city3-care-step-scope');
+ refused(s.prepareCareDayRollover(copy(old)),'stale-city3-state');
+ refused(s.prepareCareDayRollover(old,.6),'city3-care-step-request');
+ const cancelled=ok(s.prepareCareDayRollover(old));
+ assert.equal(s.cancelCareDayRollover(cancelled.preview),true);
+ refused(s.commitCareDayRollover(cancelled.preview),'invalid-city3-command-preview');
+ const p=ok(s.prepareCareDayRollover(old)),stale=ok(s.prepareCareDayRollover(old));
+ assert.equal(p.changed,true);assert.deepEqual(p.summary,projected.summary);
+ assert.equal(p.bytes,undefined);assert.equal(p.layouts,undefined);
+ refused(s.commitCareStep(p.preview),'invalid-city3-command-preview');
+ refused(s.commitCareBatch(p.preview),'invalid-city3-command-preview');
+ refused(s.commitEconomy(p.preview),'invalid-city3-command-preview');
+ refused(s.commitCareDayRollover({...p.preview}),'invalid-city3-command-preview');
+ refused(s.commitCareDayRollover(p.preview,{}),'city3-care-step-request');
+ assert.equal(s.cancelCareStep(p.preview),false);assert.equal(s.cancelCareBatch(p.preview),false);
+ assert.equal(s.state,old);assert.equal(s.meta,meta);
+ assert.equal(x.storage.boundWrites(),0);assert.equal(ok(s.exportBound()).text,initial);
+ let nested,nestedCommit;
+ x.storage.onWrite(()=>{nested=s.prepareCareDayRollover(old);nestedCommit=s.commitCareDayRollover(stale.preview);});
+ const committed=ok(s.commitCareDayRollover(p.preview));
+ refused(nested,'city3-session-busy');refused(nestedCommit,'city3-session-busy');
+ assert.equal(committed.writeState,'confirmed');assert.equal(committed.changed,true);
+ assert.deepEqual(committed.summary,projected.summary);
+ assert.equal(x.storage.boundWrites(),1);assert.equal(x.storage.sourceWrites(),0);
+ assert.equal(x.storage.pair().bound,expected.bytes);
+ assert.equal(s.meta.generation,meta.generation+1);assert.deepEqual(s.state,projected.state);
+ refused(s.commitCareDayRollover(p.preview),'invalid-city3-command-preview');
+ refused(s.commitCareDayRollover(stale.preview),'stale-city3-command-preview');
+ refused(s.prepareCareDayRollover(old),'stale-city3-state');
+ refused(s.prepareCareDayRollover(s.state),'city3-care-step-scope');
+ assert.equal(x.storage.boundWrites(),1);assert.equal(s.retire(),true);
+ x.storage.clear();
+ const cold=x.open();assert.equal(cold.status,'ready',cold.reason);
+ assert.deepEqual(cold.state,projected.state);assert.equal(cold.meta.generation,meta.generation+1);
+ assert.deepEqual(ok(parseCity3Envelope(ok(cold.exportBound()).text,top)).layouts,projected.layouts);
+ const follow=ok(cold.prepareCareStep(cold.state));ok(cold.commitCareStep(follow.preview));
+ const subsequent=ok(parseCity3Envelope(x.storage.pair().bound,top));
+ assert.equal(subsequent.layouts[dueId].people[f.due.id].actor.action,null);
+ for(const id of Object.keys(projected.layouts)){
+  assert.deepEqual(subsequent.layouts[id].shared.householdBills,projected.layouts[id].shared.householdBills);
+  assert.deepEqual(subsequent.layouts[id].shared.financialHistory,projected.layouts[id].shared.financialHistory);
+ }
+ assert.equal(x.storage.boundWrites(),2);assert.equal(x.storage.sourceWrites(),0);
+ // A paused boundary cannot issue a rollover preview or write.
+ const paused=copy(f.layouts);
+ for(const l of Object.values(paused)){
+  l.clock.paused=true;
+  for(const [id,link] of Object.entries(l.linksByResident))
+   if(link.dwellingId===l.activeDwellingId)l.runtimeClockByResident[id].paused=true;
+ }
+ const stop=ok(prepareCity3CurrentEnvelope(initial,ok(projectCityOwnerLayouts(f.x.source,JSON.stringify(origin),paused,top)).bytes,top));
+ const y=await openFixture(stop.bytes),ys=y.session,yst=ys.state;
+ refused(ys.prepareCareDayRollover(yst),'city3-care-step-scope');
+ assert.equal(ys.state,yst);assert.equal(y.storage.boundWrites(),0);assert.equal(y.storage.pair().bound,stop.bytes);
+ // Actual writer fault paths: quota unchanged, write-then-throw uncertain,
+ // explicit recovery of exact selected image, never retry the transition.
+ const z=await openFixture(),zs=z.session,zold=zs.state;
+ const quotaToken=ok(zs.prepareCareDayRollover(zold));z.storage.arm('quota');
+ const quota=zs.commitCareDayRollover(quotaToken.preview);refused(quota,'quota');assert.equal(quota.writeState,'unchanged');
+ assert.equal(zs.state,zold);assert.equal(zs.verify(),true);assert.equal(z.storage.pair().bound,initial);
+ refused(zs.commitCareDayRollover(quotaToken.preview),'invalid-city3-command-preview');
+ z.storage.arm('after-throw');
+ const q=ok(zs.prepareCareDayRollover(zold)),fault=zs.commitCareDayRollover(q.preview);
+ refused(fault,'uncertain-write');assert.equal(fault.writeState,'uncertain');
+ assert.equal(zs.state,zold);assert.equal(zs.locked,true);assert.equal(z.storage.boundWrites(),1);
+ assert.equal(z.storage.pair().bound,expected.bytes);assert.equal(z.storage.sourceWrites(),0);
+ const captured=ok(captureCity3Recovery(z.storage,{...z.options,witness:fault.witness}));
+ assert.equal(ok(exportRecoveryBranch(captured.capture,'bound-0')).text,expected.bytes);
+ const receipt=ok(recordRecoveryExport(captured.capture)).receipt;
+ const recovery=ok(previewCity3RecoveryRestore(z.storage,{...z.options,exportReceipt:receipt,branchId:'bound-0'})).preview;
+ refused(commitCity3RecoveryRestore(recovery),'export-confirmation-required');
+ ok(commitCity3RecoveryRestore(recovery,{savedExportConfirmed:true}));
+ const reopened=z.open();assert.equal(reopened.status,'ready',reopened.reason);
+ assert.deepEqual(reopened.state,projected.state);assert.equal(reopened.meta.generation,meta.generation+1);
+ refused(reopened.prepareCareDayRollover(reopened.state),'city3-care-step-scope');
+ assert.equal(z.storage.pair().source,f.source);assert.equal(z.storage.sourceWrites(),0);
+ // Stale storage and retired lease cannot adopt the prepared image.
+ const a=await openFixture(),ap=ok(a.session.prepareCareDayRollover(a.session.state));
+ a.storage.values.set(BOUND_KEY,expected.bytes);
+ refused(a.session.commitCareDayRollover(ap.preview),'stale-predecessor');
+ assert.equal(a.storage.boundWrites(),0);assert.equal(a.storage.pair().bound,expected.bytes);
+ const b=await openFixture(),bp=ok(b.session.prepareCareDayRollover(b.session.state));
+ releaseSaveLease(b.lease);
+ refused(b.session.commitCareDayRollover(bp.preview),'stale-city3-session');
+ assert.equal(b.storage.boundWrites(),0);assert.equal(b.storage.pair().bound,initial);
+ console.log('WORLD_B2C20_DURABLE '+JSON.stringify({owners:3,steps:1,generationDelta:1,rolloverWrites:1,followingSameDayWrites:1,
+  completedManualNeighbors:1,controlledBillsIssued:1,establishedNeighborBillsIssued:1,newNeighborBillsIssued:0,
+  wrongScopeWrites:0,staleWrites:0,quotaUnchanged:true,uncertainExactImage:true,recoveredWithoutReplay:true,sourceWrites:0}));
 });

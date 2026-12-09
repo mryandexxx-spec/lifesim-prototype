@@ -5,7 +5,7 @@
  * Only the separate guarded migration factory may authorize storage writes.
  */
 import {parseCityEnvelope,readCitySourceFence} from './persisted-state.js';
-import {prepareCityOwnerMigration,verifyCityOwnerMigration,restoreCityOwnerState,projectCity3DraftResidence,projectCity3CompactCareStep,beginCity3CompactCareSequence,CITY3_CARE_BATCH_STEPS} from './city3-owner-state.js';
+import {prepareCityOwnerMigration,verifyCityOwnerMigration,restoreCityOwnerState,projectCity3DraftResidence,projectCity3CompactCareStep,projectCity3CompactCareDayRolloverStep,beginCity3CompactCareSequence,CITY3_CARE_BATCH_STEPS} from './city3-owner-state.js';
 import {catalogSnapshot} from './catalog.js';
 import {ownedEffectKey} from './effect-address.js';
 
@@ -244,6 +244,24 @@ export function prepareCity3CompactCareStep(previousBytes,topology,catalog=topol
    summary:Object.freeze({qualificationOnly:true,steps:0})});
   const built=checked(projectCity3CompactCareStep(old.recovery.bytes,JSON.stringify(old.state),topology,catalog));
   const next=checked(prepareCity3CurrentEnvelope(previousBytes,built.bytes,topology,catalog));
+  need(next.changed,'city3-care-step-unchanged');
+  same(next.parsed.layouts,built.layouts,'city3-care-step-native-inverse');
+  need(next.parsed.envelope.recovery.bytes===old.recovery.bytes,'city3-recovery-bytes');
+  return Object.freeze({...next,summary:built.summary});
+ });
+}
+
+/** B2c.20: separately requested exact midnight transition. No paused
+ * no-op, same-day fallback, batch crossing, arbitrary elapsed time or
+ * storage authority. The native projector proves the single rollover.
+ */
+export function prepareCity3CompactCareDayRolloverStep(previousBytes,topology,catalog=topology?.catalog){
+ return guarded(()=>{
+  const previous=readAny(previousBytes,topology,catalog),old=previous.envelope;
+  const built=checked(projectCity3CompactCareDayRolloverStep(old.recovery.bytes,JSON.stringify(old.state),topology,catalog));
+  need(built.summary.steps===1&&built.state.clock.minutes===old.state.clock.minutes+.3&&
+   Math.floor(built.state.clock.minutes/1440)===Math.floor(old.state.clock.minutes/1440)+1,'city3-care-step-scope');
+  const next=encodeCheckedCurrentContinuation(previousBytes,previous,built,topology,catalog);
   need(next.changed,'city3-care-step-unchanged');
   same(next.parsed.layouts,built.layouts,'city3-care-step-native-inverse');
   need(next.parsed.envelope.recovery.bytes===old.recovery.bytes,'city3-recovery-bytes');
