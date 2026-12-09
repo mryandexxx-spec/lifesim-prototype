@@ -159,7 +159,14 @@ function sofaReachable(world,instanceId,opts={},actionId='sofa'){
   if(!at)return false;
   return (opts.residents||[]).every(pos=>!pos||
     !Number.isFinite(pos.x)||!Number.isFinite(pos.z)||
-    Boolean(findPath(pos,at,opts.construction?{furniture:world,construction:opts.construction}:world)));
+    Boolean(findPath(pos,at,marketNavigationWorld(world,opts))));
+}
+// Match the native route owner's construction/outdoor context. Dropping
+// outdoors turns legacy-lot walls and construction into different geometry.
+// Old room-only callers retain their established no-outdoors interpretation.
+function marketNavigationWorld(furniture,opts){
+  return opts.construction?{furniture,construction:opts.construction,
+    ...(opts.outdoors?{outdoors:opts.outdoors}:{})}:furniture;
 }
 /** Both entry sides must be reachable to make a purchase useful. */
 function bedReachable(world,instanceId,opts={}){
@@ -168,7 +175,7 @@ function bedReachable(world,instanceId,opts={}){
   if(goals.some(p=>!p))return false;
   return (opts.residents||[]).every(pos=>!pos||
     !Number.isFinite(pos.x)||!Number.isFinite(pos.z)||
-    goals.every(goal=>Boolean(findPath(pos,goal,opts.construction?{furniture:world,construction:opts.construction}:world))));
+    goals.every(goal=>Boolean(findPath(pos,goal,marketNavigationWorld(world,opts)))));
 }
 export function storeMarketItem(world,shop,instanceId,opts={}){
   const current=normalized(world,shop),item=tradeable(current.world,instanceId);
