@@ -61,7 +61,10 @@ try{
   const p=await context.newPage();p.on('pageerror',e=>row.errors.push(e.message));
   const live=()=>p.evaluate(()=>JSON.parse(__LifeSimWorldReadQA.rootBytes()));
   const pair=()=>p.evaluate(({key,bound})=>[localStorage.getItem(key),localStorage.getItem(bound)],{key,bound});
-  const durable=async()=>{const values=await pair();if(c.mode==='v1'){assert.equal(values[1],null);const r=JSON.parse(values[0]);assert.equal(r.version,1);return r;}assert.equal(values[0],seed.source);const r=readStoredPair(...values);assert.equal(r.format,'city');return r.root;};
+  // Both production ingresses adopt City's native writer during boot. The
+  // unchanged V1 command itself is covered by b3-main-integration.test.js;
+  // do not bypass the production cutover to manufacture a V1 browser PASS.
+  const durable=async()=>{const values=await pair();assert.equal(values[0],seed.source);const r=readStoredPair(...values);assert.equal(r.format,'city');return r.root;};
   const ready=()=>p.waitForFunction(()=>document.getElementById('loading')?.hidden===true&&window.__LifeSimWorldReadQA?.status().ready,null,{timeout:110000});
   const tap=async selector=>{const before=await p.evaluate(()=>__furnitureTrusted);await p.locator(selector).tap();assert.ok(await p.evaluate(n=>__furnitureTrusted>n,before),'trusted touch '+selector);};
   const frame=()=>p.evaluate(async({who,id})=>{
@@ -75,7 +78,8 @@ try{
      Storage.prototype.setItem=function(k,v){if(k!==target)return set.call(this,k,v);writes++;if(fault==='quota')throw new DOMException('test quota','QuotaExceededError');return set.call(this,k,v);};
      let done=false;const end=()=>{if(!done){done=true;Storage.prototype.setItem=set;}window.removeEventListener('click',end);};window.addEventListener('click',end,{once:true});setTimeout(end,0);window.__furnitureStopWrites=()=>{end();return writes;};
     };document.addEventListener('click',listener,true);
-   },{selector,target:c.mode==='city'?bound:key,fault});
+   },{selector,target:bound,fault});
+   p.once('dialog',d=>{assert.equal(d.type(),'confirm');return d.accept();});
    await tap(selector);return p.evaluate(()=>__furnitureStopWrites());
   }
   try{
@@ -86,6 +90,7 @@ try{
    if(c.surface==='queue'){await tap('#plan-peek');await tap('#queue-'+c.who);selector='#queue-active button[aria-label^="Прервать текущее действие"]';}
    else{await tap('#pick-'+c.who);await tap('#view-toggle');await tap('#r91-profile-entry');selector='#cas-resident-details button[aria-label="Прервать · доступно"]';}
    const before=await live(),storedBefore=await pair(),profile=meshyFurnitureSpec(c.sku).articulation;
+   assert.equal(readStoredPair(...storedBefore).format,'city');assert.equal(storedBefore[0],seed.source);row.nativeFormat='city';row.ingress=c.mode;
    assert.equal(before.paused,true);const a=furnitureSnapshotActor(before,c.who),exit=storageExitElapsed(a.action,seed.id,profile);assert.ok(exit>a.action.elapsed);
    assert.equal(await stop('quota',selector),1);assert.deepEqual(await live(),before);assert.deepEqual(await pair(),storedBefore);
    assert.equal(await stop('none',selector),1);const expected=copy(before);furnitureSnapshotActor(expected,c.who).action.elapsed=exit;
