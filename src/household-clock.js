@@ -10,7 +10,7 @@ import {hasOwnedRows} from './city/effect-address.js';
 import {advanceGardens} from './gardening.js';
 import {progressHouseholdBills} from './household-bills.js';
 import {progressWorkNeeds} from './career-work-needs.js';
-import {progressCareerWork} from './career-work.js';
+import {progressCareerWork,progressProtectedCareerWork,protectedCareerStepAllowed} from './career-work.js';
 import {progressCareerRecruitment} from './career-recruitment.js';
 import {advanceSportsWorld,sportsFixtures} from './sports-league.js';
 import {readSportsNews} from './sports-fandom.js';
@@ -20,8 +20,18 @@ import {residentIdsForSimulation} from './resident-activity-runtime.js';
 // precedes shift settlement, then recruitment, all against the pre-tick
 // interval. Neither this phase nor the sports phase owns the global clock.
 export function beginHouseholdCareerTime(root,before,after){
+ return careerTime(root,before,after,progressCareerWork);
+}
+/** Explicit detached protected-family phase, not installed scheduler wiring.
+ * Reject the entire call before work-needs/recruitment can change anything.
+ */
+export function beginProtectedHouseholdCareerTime(root,before,after){
+ if(arguments.length!==3||!protectedCareerStepAllowed(root,before,after))throw new TypeError('protected-career-scope');
+ return careerTime(root,before,after,progressProtectedCareerWork);
+}
+function careerTime(root,before,after,work){
  progressWorkNeeds(root,before,after);
- return [...progressCareerWork(root,before,after),...progressCareerRecruitment(root,before,after)];
+ return [...work(root,before,after),...progressCareerRecruitment(root,before,after)];
 }
 
 // The league advances once. Viewer reactions are person-owned effects of

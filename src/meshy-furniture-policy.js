@@ -66,32 +66,97 @@ export const MESHY_ROOM_V3_SPECS=Object.freeze(Object.fromEntries(
 export const MESHY_ROOM_V3_SKUS=Object.freeze(Object.keys(MESHY_ROOM_V3_SPECS));
 
 
+// Preserve the original V2 source manifest. Only the live prep.oak spec selects
+// the exact derived, versioned and hash-checked staged asset.
+const PREP_OAK_B1=Object.freeze({...MESHY_ROOM_V2_SPECS['prep.oak'],
+  assetFile:'prep.oak.b1-81b9e607.glb',thumbnailFile:'prep.oak.b1-81b9e607.png',thumbnailSha256:'c71c41e0ee6bc4bddb4d64429b8bf90b4fd432455da05750789b803c21289261',height:.9449999928474426,rotationY:0,
+  bounds:Object.freeze({min:Object.freeze([-.5737688541412354,0,-.39989998936653137]),max:Object.freeze([.6044999957084656,.9449999928474426,.39989998936653137])}),
+  sha256:'81b9e607115463899cc1e0cf3f24de98e476aec767a66a732e909f7e1ef2b0ac',bytes:303324,authoredSpace:'instance-local'});
+const COFFEE_TABLE_S2=Object.freeze({...MESHY_ROOM_V2_SPECS['legacy.table'],
+  assetFile:'legacy.table.s2-75f55ddc.glb',thumbnailFile:'legacy.table.s2-75f55ddc.png',
+  thumbnailSha256:'c4ad22e4416a2398402b361a2289881e64eee25a4b9a0096195d7d44e526f731',
+  height:.46000000834465027,rotationY:0,authoredSpace:'instance-local',
+  bounds:Object.freeze({min:Object.freeze([-.6974999904632568,0,-.3626999855041504]),max:Object.freeze([.6974999904632568,.46000000834465027,.3626999855041504])}),
+  sha256:'75f55ddca9fc98d4e0ab3790fa39efb17952c3b29f5fd155dacb2e0469c89897',bytes:296652});
+// B2.2 A3: the source body keeps one uniform scale. Four attached feet put
+// its burner under the unchanged cookware; the canonical gameplay footprint
+// and original V2 source manifest stay intact. Authored coordinates fit as-is.
+const STOVE_MODERN_B2=Object.freeze({...MESHY_ROOM_V2_SPECS['stove.modern'],
+  assetFile:'stove.modern.b2-proportions-f6ce72bd.glb',
+  thumbnailFile:'stove.modern.b2-proportions-23838b5e.png',
+  thumbnailSha256:'23838b5ebd78a3bf8912542dae624b4582ad99137e9a7635103c4dd85b03a799',
+  height:.987191409816742,rotationY:0,authoredSpace:'instance-local',
+  bounds:Object.freeze({min:Object.freeze([-.22648004221916196,0,-.4381920461654663]),max:Object.freeze([.42648004221916197,.987191409816742,.4381920461654663])}),
+  sha256:'f6ce72bdcca97c7187b073ec49c38b22f2ae1c4965968adb90315ea18d858b59',bytes:302048});
+// Preserve the original V2 source manifest and save identity. Only the live
+// farm representation selects the owner-accepted, authored-space GLB.
+const SINK_FARM_Q_A1=Object.freeze({...MESHY_ROOM_V2_SPECS['sink.farm'],
+  assetFile:'sink.farm.q-a1-72ded944.glb',thumbnailFile:'sink.farm.q-a1-72ded944.png',
+  thumbnailSha256:'bee87ee8c4efa0dabb785c7cb13d3ba29b2563f42d46d8d30a53bfa9df58e760',height:1.2992682456970215,
+  rotationY:0,authoredSpace:'instance-local',boundsSpace:'scene',
+  bounds:Object.freeze({min:Object.freeze([-.5799999833106995,0,-.41999998688697815]),max:Object.freeze([.5799999833106995,1.2992682456970215,.41999998688697815])}),
+  sha256:'72ded944669c15f70a64624b0820805766f4a0e83f08fe03e9660d426478aae8',bytes:35132});
+// Native authored V1 geometry. Only catalog data identifies this asset;
+// the motion consumer is shared with other compatible cabinet assets.
+const AUTHORED_V1_SPECS=Object.freeze({
+  'wardrobe.open':Object.freeze({"sku": "wardrobe.open", "prefabId": "wardrobe", "assetFile": "wardrobe.open.o1-5344530e.glb", "bytes": 535148, "sha256": "5344530ed87e28bb85c298f9502cb5286f89f6b2a44df3434517b77c8aaba84e", "height": 2.2, "rotationY": 0, "authoredSpace": "instance-local", "boundsSpace": "scene", "orientation": "upright", "mount": "floor", "bounds": {"min": [-0.8910000026226045, -2.4652480234976795e-08, -0.381], "max": [0.8910000026226045, 2.2, 0.15300000458955768]}, "articulation": {"version": 1, "capability": "clothing.organize", "contactCycle": "storage.contact.v1", "bodyClearance": [{"min": [-0.8910000026226045, -2.4652480234976795e-08, -0.3530000045895577], "max": [0.8910000026226045, 2.2, 0.15300000458955768]}, {"min": [-0.20789999514818194, 1.2781999349594118, -0.601], "max": [0.20789999514818194, 1.5862000346183778, 0.08700000196695329]}], "parts": [{"name": "storage-tray", "stationary": false, "translation": [0, 0, -0.22], "rotation": [0, 0, 0], "handles": [{"id": "tray-left", "point": [-0.112, 1.43, -0.371], "axis": [1, 0, 0], "outward": [0, 0, -1], "status": "grasp-preview", "side": "R", "section": [0.02, 0.02], "clearSpan": 0.132, "backClearance": 0.074}, {"id": "tray-right", "point": [0.112, 1.43, -0.371], "axis": [1, 0, 0], "outward": [0, 0, -1], "status": "grasp-preview", "side": "L", "section": [0.02, 0.02], "clearSpan": 0.132, "backClearance": 0.074}]}]}, "thumbnailFile": "wardrobe.open.o1-5344530e.png", "thumbnailSha256": "a5f780332cba6fc8e5bb99776d0458505bf9967620ce6af8a8dbbb6a5bdffc8f", "noticeFile": "wardrobe.open.o1-5344530e.NOTICE.txt", "noticeSha256": "b5e167ab27d098df69df2f5b0182db7e2f6cda1f332b24c57dd9b5d4c2d84ac4"}),
+  'dresser.arch':Object.freeze({"sku": "dresser.arch", "prefabId": "dresser", "assetFile": "dresser.arch.g-d1-9dcd0ab8.glb", "bytes": 595996, "sha256": "9dcd0ab8c6040e4d13a4fdd6ab67b900d7483e905a9dd327e1ef6a479eeb2e9d", "height": 1.097499966621399, "rotationY": 0, "authoredSpace": "instance-local", "boundsSpace": "scene", "orientation": "upright", "mount": "floor", "bounds": {"min": [-0.8710169315338134, 0.0, -0.42900000000000005], "max": [0.8710169315338134, 1.097499966621399, 0.42127475906014444]}, "articulation": {"version": 1, "capability": "storage.inspect", "contactCycle": "storage.contact.v1", "bodyClearance": [{"min": [-0.8710179315338135, -1e-06, -0.4112757590601444], "max": [0.8710179315338135, 1.0975009666213988, 0.4212757590601444]}, {"min": [-0.7254498966631471, 0.7768465259982157, -0.6790010000000001], "max": [0.7261087352595749, 1.0090547130202232, 0.277398164106369]}], "parts": [{"name": "drawer-bottom", "stationary": true, "translation": [0, 0, 0], "rotation": [0, 0, 0], "handles": []}, {"name": "drawer-middle", "stationary": true, "translation": [0, 0, 0], "rotation": [0, 0, 0], "handles": []}, {"name": "drawer-top", "stationary": false, "translation": [0, 0, -0.25], "rotation": [0, 0, 0], "handles": [{"id": "pull-left", "point": [-0.4566823780535942, 0.8933407329818615, -0.41900000000000004], "axis": [1, 0, 0], "outward": [0, 0, -1], "status": "grasp-preview", "side": "R", "section": [0.02, 0.02], "clearSpan": 0.132, "backClearance": 0.074}, {"id": "pull-right", "point": [0.4558695385187847, 0.8933406803264669, -0.41900000000000004], "axis": [1, 0, 0], "outward": [0, 0, -1], "status": "grasp-preview", "side": "L", "section": [0.02, 0.02], "clearSpan": 0.132, "backClearance": 0.074}]}]}, "thumbnailFile": "dresser.arch.g-d1-9dcd0ab8.png", "thumbnailSha256": "e414d2d1d5674ae66a9a465c6cb710f25af1633b52a3f76e8c4501e4b80ca4a9"}),
+  'wardrobe.classic':Object.freeze({"sku": "wardrobe.classic", "prefabId": "wardrobe", "assetFile": "wardrobe.classic.g-w1-e07d808f.glb", "bytes": 394172, "sha256": "e07d808f50f020a3993562cb9df4e3fa0dceff36a5e0190e59c37295a8fc5b53", "height": 2.239999771118164, "rotationY": 0, "authoredSpace": "instance-local", "boundsSpace": "scene", "orientation": "upright", "mount": "floor", "bounds": {"min": [-0.611983060836792, 0.0, -0.5089999979362905], "max": [0.611983060836792, 2.239999771118164, 0.27554847117832504]}, "articulation": {"version": 1, "capability": "clothing.organize", "contactCycle": "storage.contact.v1", "bodyClearance": [{"min": [-0.611983060836792, 0.0, -0.45907971145327764], "max": [0.611983060836792, 2.239999771118164, 0.27554847117832504]}, {"min": [-0.013180378394918944, 0.4242151810398102, -0.4584366341042938], "max": [0.5478121504143033, 2.1300461755523683, -0.37737520054934937], "yaw": -2.5}, {"min": [-0.0502613478408065, 0.4242151810398102, -0.5041293313122979], "max": [0.5107311809684159, 2.1300461755523683, -0.42306789775735343], "yaw": -7.5}, {"min": [-0.09118359396620906, 0.4242151810398102, -0.5464163345785635], "max": [0.4698089348430132, 2.1300461755523683, -0.46535490102361904], "yaw": -12.5}, {"min": [-0.1356356737685846, 0.4242151810398102, -0.5849758142746437], "max": [0.4253568550406377, 2.1300461755523683, -0.5039143807196992], "yaw": -17.5}, {"min": [-0.05576877314984935, 1.2299990190734864, -0.6895921401224498], "max": [0.00949991861627858, 1.5300009713897704, -0.41444585468055584], "yaw": -10.0}, {"min": [-0.5478121504143033, 0.4242151810398102, -0.45843663540425283], "max": [0.01318037839491894, 2.1300461755523683, -0.37737520054934937], "yaw": 2.5}, {"min": [-0.5107311809684159, 0.4242151810398102, -0.5041293326122569], "max": [0.05026134784080649, 2.1300461755523683, -0.42306789775735343], "yaw": 7.5}, {"min": [-0.4698089348430132, 0.4242151810398102, -0.5464163358785226], "max": [0.09118359396620906, 2.1300461755523683, -0.46535490102361904], "yaw": 12.5}, {"min": [-0.4253568550406377, 0.4242151810398102, -0.5849758155746028], "max": [0.13563567376858457, 2.1300461755523683, -0.5039143807196992], "yaw": 17.5}, {"min": [-0.00949991861627858, 1.2299990190734864, -0.6895921401224498], "max": [0.05576877314984935, 1.5300009713897704, -0.41444585468055584], "yaw": 10.0}], "parts": [{"name": "door-right", "translation": [0, 0, 0], "rotation": [0, -20, 0], "handles": [{"id": "pull-right", "point": [-0.5156961625853625, 1.38, -0.12121518699069626], "axis": [0, 1, 0], "outward": [0, 0, -1], "status": "grasp-preview", "side": "L", "section": [0.02, 0.02], "clearSpan": 0.24, "backClearance": 0.074}]}, {"name": "door-left", "translation": [0, 0, 0], "rotation": [0, 20, 0], "handles": [{"id": "pull-left", "point": [0.5156961625853625, 1.38, -0.12121518699069626], "axis": [0, 1, 0], "outward": [0, 0, -1], "status": "grasp-preview", "side": "R", "section": [0.02, 0.02], "clearSpan": 0.24, "backClearance": 0.074}]}, {"name": "drawer", "stationary": true, "translation": [0, 0, 0], "rotation": [0, 0, 0], "handles": []}]}, "thumbnailFile": "wardrobe.classic.g-w1-e07d808f.png", "thumbnailSha256": "00cee4cd3ad0e30dbd0b2c5effb89b37d05a8cf41bf448e51f3ee46a0973b6f7"}),
+  'dresser.reed':Object.freeze({...MESHY_FURNITURE_SPECS['dresser.reed'],
+    assetFile:'dresser.reed.q-d2-5f6d0817.glb',thumbnailFile:'dresser.reed.q-d2-5f6d0817.png',
+    sha256:'5f6d08177ed9fb5ffc824806a9bdd65692389c77334fafcf89a859d2d4be2cd3',bytes:47412,
+    height:1.190000057220459,rotationY:0,authoredSpace:'instance-local',boundsSpace:'scene',
+    bounds:Object.freeze({min:Object.freeze([-.8999999761581421,0,-.42899999022483826]),max:Object.freeze([.8999999761581421,1.190000057220459,.3799999952316284])}),
+    articulation:Object.freeze({version:1,capability:'storage.inspect',contactCycle:'storage.contact.v1',
+      // Conservative fixture-local occupied envelopes, checked against
+      // exact closed vertices and the selected drawer's entire translation.
+      bodyClearance:Object.freeze([
+        Object.freeze({min:Object.freeze([-.900001,0,-.429001]),max:Object.freeze([.900001,1.190001,.380001])}),
+        Object.freeze({min:Object.freeze([-.775001,.809999,-.739001]),max:Object.freeze([.775001,1.050002,.290001])})
+      ]),parts:Object.freeze([0,1,2].map(i=>Object.freeze({name:'drawer-'+i,stationary:i!==2,translation:Object.freeze([0,0,i===2?-.31:0]),rotation:Object.freeze([0,0,0]),handles:Object.freeze(i===2?[
+      Object.freeze({id:'pull-left',point:Object.freeze([-0.3925634649935935,0.9383613146836111,-.419]),axis:Object.freeze([1,0,0]),outward:Object.freeze([0,0,-1]),status:'grasp-preview',side:'R',section:Object.freeze([.020,.020]),clearSpan:.132,backClearance:.074}),
+      Object.freeze({id:'pull-right',point:Object.freeze([0.3925634649935935,0.9383613146836111,-.419]),axis:Object.freeze([1,0,0]),outward:Object.freeze([0,0,-1]),status:'grasp-preview',side:'L',section:Object.freeze([.020,.020]),clearSpan:.132,backClearance:.074})
+    ]:[])})))})
+  })
+});
+
 export function meshyFurnitureSpec(sku){
   if(typeof sku!=='string')return null;
+  if(Object.hasOwn(AUTHORED_V1_SPECS,sku))return AUTHORED_V1_SPECS[sku];
+  if(sku==='stove.modern')return STOVE_MODERN_B2;
+  if(sku==='sink.farm')return SINK_FARM_Q_A1;
+  if(sku==='prep.oak')return PREP_OAK_B1;
+  if(sku==='legacy.table')return COFFEE_TABLE_S2;
   if(ofInteriorSpec(sku))return ofInteriorSpec(sku);
   if(Object.hasOwn(MESHY_FURNITURE_SPECS,sku))return MESHY_FURNITURE_SPECS[sku];
   if(Object.hasOwn(MESHY_ROOM_V2_SPECS,sku))return MESHY_ROOM_V2_SPECS[sku];
   return Object.hasOwn(MESHY_ROOM_V3_SPECS,sku)?MESHY_ROOM_V3_SPECS[sku]:null;
 }
 export function meshyFurnitureUrl(sku){
+  if(Object.hasOwn(AUTHORED_V1_SPECS,sku))return MESHY_FURNITURE_DIR+AUTHORED_V1_SPECS[sku].assetFile;
   if(ofInteriorSpec(sku))return OF_INTERIOR_DIR+sku+'.glb';
   if(!meshyFurnitureSpec(sku))return null;
+  if(sku==='stove.modern')return './assets/furniture/meshy-room-v2/'+STOVE_MODERN_B2.assetFile;
+  if(sku==='sink.farm')return './assets/furniture/meshy-room-v2/'+SINK_FARM_Q_A1.assetFile;
+  if(sku==='prep.oak')return './assets/furniture/meshy-room-v2/'+PREP_OAK_B1.assetFile;
+  if(sku==='legacy.table')return './assets/furniture/meshy-room-v2/'+COFFEE_TABLE_S2.assetFile;
   if(Object.hasOwn(MESHY_ROOM_V3_SPECS,sku))
-    return './assets/furniture/meshy-room-v3/'+sku+'.glb';
+    return './assets/furniture/meshy-room-v3/'+(MESHY_ROOM_V3_SPECS[sku].assetFile??sku+'.glb');
   return Object.hasOwn(MESHY_ROOM_V2_SPECS,sku)
     ?'./assets/furniture/meshy-room-v2/'+MESHY_ROOM_V2_SPECS[sku].slug+'.glb'
-    :MESHY_FURNITURE_DIR+sku+'.glb';
+    :MESHY_FURNITURE_DIR+(meshyFurnitureSpec(sku).assetFile??sku+'.glb');
 }
 /** Store thumbnails always use the same actual mesh as 3D placement. */
 export function meshyFurnitureThumbnailUrl(sku){
+  if(Object.hasOwn(AUTHORED_V1_SPECS,sku))return MESHY_FURNITURE_DIR+'thumbnails/'+AUTHORED_V1_SPECS[sku].thumbnailFile;
   if(ofInteriorSpec(sku))return OF_INTERIOR_DIR+'thumbnails/'+sku+'.png';
   const spec=meshyFurnitureSpec(sku);
   if(!spec)return null;
   if(Object.hasOwn(MESHY_ROOM_V3_SPECS,sku))
-    return './assets/furniture/meshy-room-v3/thumbnails/'+sku+'.png';
+    return './assets/furniture/meshy-room-v3/thumbnails/'+(spec.thumbnailFile??sku+'.png');
   return Object.hasOwn(MESHY_ROOM_V2_SPECS,sku)
-    ?'./assets/furniture/meshy-room-v2/thumbnails/'+spec.slug+'.png'
-    :'./assets/furniture/meshy-room-v1/thumbnails/'+sku+'.png';
+    ?'./assets/furniture/meshy-room-v2/thumbnails/'+(spec.thumbnailFile??spec.slug+'.png')
+    :'./assets/furniture/meshy-room-v1/thumbnails/'+(spec.thumbnailFile??sku+'.png');
 }
 
 /**
@@ -101,11 +166,23 @@ export function meshyFurnitureThumbnailUrl(sku){
  * parent -90deg X pivot maps original Y->horizontal Z, Z->vertical Y.
  */
 export function meshyFurnitureFit(sku){
-  if(ofInteriorSpec(sku))return ofInteriorFit(sku);
+  if(!Object.hasOwn(AUTHORED_V1_SPECS,sku)&&ofInteriorSpec(sku))return ofInteriorFit(sku);
   const spec=meshyFurnitureSpec(sku);
   if(!spec)return null;
   const def=FURNITURE_CATALOG[spec.prefabId];
   if(!def)throw Error('Missing footprint for '+sku);
+  // Authored instance-local geometry must not be normalized into a generic box.
+  if(spec.authoredSpace==='instance-local'){
+    const {min,max}=spec.bounds,fp=def.footprint,eps=.00001;
+    const size=max.map((v,i)=>v-min[i]);
+    if(spec.mount!=='floor'||spec.rotationY!==0||spec.orientation!=='upright'||
+      size.some(v=>!Number.isFinite(v)||v<=0)||Math.abs(min[1])>eps||
+      min[0]<fp.minX-eps||max[0]>fp.maxX+eps||min[2]<fp.minZ-eps||max[2]>fp.maxZ+eps)
+      throw Error('Invalid authored instance-local bounds: '+sku);
+    return Object.freeze({sku,prefabId:spec.prefabId,rotationX:0,rotationY:0,
+      scale:Object.freeze({x:1,y:1,z:1}),offset:Object.freeze({x:0,y:0,z:0}),
+      footprint:Object.freeze({width:size[0],height:size[1],depth:size[2]}),mount:spec.mount});
+  }
   const width=(def.footprint.maxX-def.footprint.minX)*.93;
   const fullDepth=(def.footprint.maxZ-def.footprint.minZ)*.93;
   // Collision includes the front skirt and padding of the old prefab. Keep

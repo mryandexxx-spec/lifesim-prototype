@@ -8,7 +8,7 @@ import {recordTaskOutcome} from './recurring-tasks.js';
 import {recordAspirationIncome} from './life-aspirations.js';
 import {CAREER_RESIDENT_IDS,separateCareer} from './career-state.js';
 import {residentIdsForSimulation} from './resident-activity-runtime.js';
-import {savedResidentActor,activeResidentActor,residentStorageIdentity,isIndependentSoloHousehold} from './resident-registry.js';
+import {savedResidentActor,activeResidentActor,residentStorageIdentity,isIndependentSoloHousehold,isIndependentIntegratedHousehold} from './resident-registry.js';
 import {recordCareerDiscipline,DISCIPLINE_REHIRE_MINUTES} from './career-discipline.js';
 import {recordWorkLifeShift,recordWorkFeeling,applyWorkMoodContext,noteWorkLifeConflict} from './career-worklife.js';
 import {careerRankForContract} from './career-specializations.js';
@@ -143,6 +143,7 @@ function finalizeMissed(root,contract,id,at){
   const shift=contract.currentShift;
   const result=recordMissedCareerShift(contract);
   contract.lastShift={id:shift.id,start:shift.start,end:shift.end,
+    workMode:cleanWorkMode(shift.workMode),workReport:null,incident:null,
     outcome:'missed',salary:0,workedMinutes:0,lateMinutes:0,finishedAt:at,
     grade:result.grade,performanceDelta:result.delta};
   const discipline=recordCareerDiscipline(contract,shift,'missed',0,at);
@@ -198,6 +199,31 @@ function settle(root,contract,id,at){
  * Every returned transition is persisted by the game loop in the same save.
  */
 export function progressCareerWork(root,before,after){
+  return progressCareerWorkImpl(root,before,after,false);
+}
+/** WORLD-04 B3.1: computation preflight, not city ownership or write authority.
+ * Only a real native independent household and one exact current .30 step.
+ * The future city caller must separately prove canonical owner/eligibility.
+ */
+export function protectedCareerStepAllowed(root,before,after){
+  if(!isIndependentIntegratedHousehold(root)||!validMinute(before)||root.minutes!==before||
+    after!==before+.30||!Number.isFinite(after)||after>10000000||typeof root.paused!=='boolean'||
+    ![1,3].includes(root.speed)||!root.calendar?.startCivilDate||
+    root.careerSystem?.schema!==1||root.recruitmentSystem?.schema!==1||
+    !root.shop||!Number.isSafeInteger(root.shop.credits)||root.shop.credits<0||root.shop.credits>SHOP_MAX_CREDITS)return false;
+  const ids=residentIdsForSimulation(root);
+  return ids.length>0&&ids.length<=4&&ids.every(id=>
+    Object.hasOwn(root.careerSystem.byResident??{},id)&&actorFor(root,id)?.minutes===before);
+}
+/** Opt-in protected native phase; never selected by the installed tick.
+ * Keep pending discipline and all ordinary work accounting. Only automatic
+ * irreversible separation is withheld; no policy bits enter a save.
+ */
+export function progressProtectedCareerWork(root,before,after){
+  if(arguments.length!==3||!protectedCareerStepAllowed(root,before,after))throw new TypeError('protected-career-scope');
+  return progressCareerWorkImpl(root,before,after,true);
+}
+function progressCareerWorkImpl(root,before,after,protectDisposition){
   if(!root||root.paused||!validMinute(before)||!validMinute(after)||
      after<=before||!root.calendar||!root.careerSystem||!root.shop)return [];
   const messages=cancelUnavailableSocialCommands(root);
@@ -207,7 +233,7 @@ export function progressCareerWork(root,before,after){
     if(!contract||!actor)continue;
     // The shift result was already emitted and saved on a previous tick.
     // Never delete the contract before the salary/missed summary can be queued.
-    if(contract.discipline?.pendingDismissal&&!contract.currentShift){
+    if(!protectDisposition&&contract.discipline?.pendingDismissal&&!contract.currentShift){
       const role=careerRankForContract(contract)?.title||'Сотрудник';
       const finished=separateCareer(root.careerSystem,id,'dismissed',Math.floor(before));
       if(finished.ok){

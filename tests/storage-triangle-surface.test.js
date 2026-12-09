@@ -1,0 +1,6 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {triangleSurfaceCrossing as hit,triangleBounds,triangleBoundsOverlap} from './storage-triangle-surface.mjs';
+const face=[[-1,-1,0],[1,-1,0],[0,1,0]];
+test('transverse crossing includes an interior crossing with no contained source vertex',()=>{assert.equal(hit([[-2,0,-1],[2,0,-1],[0,0,2]],face),true);assert.equal(hit(face,[[-2,0,-1],[2,0,-1],[0,0,2]]),true);});
+test('mere plane/edge touch, coplanar contact and separated triangles do not count as transverse crossing',()=>{assert.equal(hit([[0,0,0],[.5,0,0],[0,.5,1]],face),false);assert.equal(hit([[0,0,0],[.5,0,0],[0,.5,0]],face),false);assert.equal(hit([[5,0,-1],[6,0,-1],[5,0,1]],face),false);});
+test('a furniture diagonal edge cannot hide a transverse crossing',()=>{const a=[[-.5,-.5,-1],[.5,.5,-1],[0,0,1]],b=[[-1,-1,0],[1,-1,0],[1,1,0]];assert.equal(hit(a,b),true);});
+test('broad bounds include every narrow positive control and reject a distant surface',()=>{const a=[[-2,0,-1],[2,0,-1],[0,0,2]];assert.equal(triangleBoundsOverlap(triangleBounds(a),triangleBounds(face)),true);assert.equal(triangleBoundsOverlap(triangleBounds(face),triangleBounds(a.map(p=>p.map(v=>v+10)))),false);});

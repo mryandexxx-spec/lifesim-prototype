@@ -52,8 +52,10 @@ test('both Meshy visuals mount post-Anim controller and hide obsolete elbow book
     assert.match(code,/state\.readingRuntime\?\.setFrame\(readingStage\|\|actionId==='hobby'/);
     assert.match(code,/if\(actionId==='hobby'\)/);
   }
-  assert.match(game,/miraMeshShown&&\(miraUseId==='sofa'\|\|game\.otherSim\.action\?\.id==='hobby'\)/);
-  assert.match(game,/meshyShown&&\(useId==='sofa'\|\|game\.action\?\.id==='hobby'\)/);
+  assert.match(game,/const alexActor=sceneActor\('alex'\),miraActor=sceneActor\('mira'\)/);
+  assert.match(game,/const alexAction=alexActor\?\.action\?\?null,miraAction=miraActor\?\.action\?\?null/);
+  assert.match(game,/miraMeshShown&&\(miraUseId==='sofa'\|\|miraAction\?\.id==='hobby'\)/);
+  assert.match(game,/meshyShown&&\(useId==='sofa'\|\|alexAction\?\.id==='hobby'\)/);
   const workflow=source('../.github/workflows/pages.yml');
   assert.match(workflow,/node --check src\/meshy-reading-runtime\.js/);
   assert.match(workflow,/cp src\/meshy-reading-runtime\.js site\/src\//);

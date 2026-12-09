@@ -64,22 +64,22 @@
     },
     {
       "sku": "sofa.classic",
-      "glb": "sofa.classic.glb",
-      "bytes": 492424,
-      "sha256": "d3c2c29c37ac4b4eadd6b5e9dd890d2d047b142e16540a5f293e4602292c4a39",
-      "source_bytes": 2714304,
-      "saved_percent": 81.86,
-      "triangles": 4224,
-      "texture_changes": [
-        {
-          "image_view": 2,
-          "old_bytes": 2513680,
-          "new_bytes": 291742,
-          "from_mime": "image/png",
-          "to_mime": "image/jpeg"
-        }
-      ],
-      "status": "optimized-static-asset-not-wired"
+      "glb": "sofa.classic.a2-7593093b.glb",
+      "bytes": 570740,
+      "sha256": "7593093bccb83fe6e4b74d77c789fcf4ce0a0fa9e1a06064cbfb0dacdb72d897",
+      "source_bytes": 10688592,
+      "saved_percent": 94.66,
+      "triangles": 3264,
+      "texture_changes": [],
+      "status": "native-space-a2-integration-candidate",
+      "source": "SOFA by Stgo Design",
+      "license": "CC BY 4.0",
+      "replaces_sha256": "d3c2c29c37ac4b4eadd6b5e9dd890d2d047b142e16540a5f293e4602292c4a39",
+      "thumbnail": "sofa.classic.a2-7593093b.png",
+      "thumbnail_sha256": "2dee63b4aaa4f8693fc36d13f405a48c76f01253c0afe9e526bef773e967ab2c",
+      "notice": "sofa.classic.a2-7593093b.NOTICE.txt",
+      "notice_sha256": "9b77125138aa1afad62a994fe189e1304b622fddfb6abb1f75c4b7b0db301b10",
+      "release": "furniture-sofa-a2-v1"
     },
     {
       "sku": "table.round",
@@ -121,79 +121,80 @@
     },
     {
       "sku": "chair.cross",
-      "glb": "chair.cross.glb",
-      "bytes": 484216,
-      "sha256": "e45f2ade1f0a17479239d5bc11cb44b3eae76561050ef787265de1b81c7966c1",
-      "source_bytes": 2972564,
-      "saved_percent": 83.71,
-      "triangles": 4212,
-      "texture_changes": [
-        {
-          "image_view": 2,
-          "old_bytes": 2784104,
-          "new_bytes": 295693,
-          "from_mime": "image/png",
-          "to_mime": "image/jpeg"
-        }
-      ],
-      "status": "optimized-static-asset-not-wired"
+      "glb": "chair.cross.b1-eaf8d0a9.glb",
+      "bytes": 490752,
+      "sha256": "eaf8d0a9ea03719d71ff57a4cb5288ff2cc6bd859ea9591cd66c64b6f21647ac",
+      "source_bytes": 461619,
+      "triangles": 712,
+      "status": "native-space-b1-integration-candidate",
+      "source": "Painted Wooden Chair 01 by Kuutti Siitonen / Poly Haven",
+      "license": "CC0-1.0",
+      "replaces_sha256": "e45f2ade1f0a17479239d5bc11cb44b3eae76561050ef787265de1b81c7966c1",
+      "thumbnail": "chair.cross.b1-eaf8d0a9.png",
+      "thumbnail_sha256": "e93e9415e1dee575f3330332abaaa540e933658791b6fe1e2040d8552f84a64a",
+      "notice": "chair.cross.b1-eaf8d0a9.NOTICE.txt",
+      "notice_sha256": "cabb4408268fe4e55bcc6b8d8da1cf729e384318d8c3094e3c4214a585a7404b",
+      "release": "furniture-chair-b1-v1",
+      "release_archive_sha256": "642d3fe7438a51071fce378ebb98927b596fe1d404c0687dec546e4b639faf1a"
     },
     {
       "sku": "stove.copper",
-      "glb": "stove.copper.glb",
-      "bytes": 384828,
-      "sha256": "f64794046369c63f4fb03b25b6f741c4abcb4330999d3907a10c975a8ba3347c",
-      "source_bytes": 1742208,
-      "saved_percent": 77.91,
-      "triangles": 2677,
-      "texture_changes": [
-        {
-          "image_view": 2,
-          "old_bytes": 1599080,
-          "new_bytes": 241637,
-          "from_mime": "image/png",
-          "to_mime": "image/jpeg"
-        }
-      ],
-      "status": "optimized-static-asset-not-wired"
+      "glb": "stove.copper.a2-30c26bc7.glb",
+      "bytes": 266080,
+      "sha256": "30c26bc725abb0f3aef5eb2b0ae3da0e2e47eb1370e2e1004e74302c4bed67ae",
+      "source_bytes": 319492,
+      "saved_percent": 16.72,
+      "triangles": 2852,
+      "texture_changes": [],
+      "status": "native-space-a2-integration-candidate",
+      "source": "tevy Electric Cooker v2 lod0",
+      "source_url": "https://tevy.dev/models/cooker",
+      "source_sha256": "02e160d2b302fbdebe82785c16115b988574222690afbfabd0ea2aab0a0a45d9",
+      "license": "CC0-1.0",
+      "replaces_sha256": "f64794046369c63f4fb03b25b6f741c4abcb4330999d3907a10c975a8ba3347c",
+      "thumbnail": "stove.copper.a2-30c26bc7.png",
+      "thumbnail_sha256": "3ecbd034ef2b50eefa9475c24bca4c82f7e21058ec8942b42778b08162f1a63b",
+      "notice": "stove.copper.a2-30c26bc7.NOTICE.txt"
     },
     {
       "sku": "prep.stone",
-      "glb": "prep.stone.glb",
-      "bytes": 414308,
-      "sha256": "bf6c47a1d8451c669ffaadcfd7ce736e2daa74dc3abfdc9e87ecd18c2830c841",
-      "source_bytes": 1858692,
-      "saved_percent": 77.71,
-      "triangles": 3095,
-      "texture_changes": [
-        {
-          "image_view": 2,
-          "old_bytes": 1702260,
-          "new_bytes": 257819,
-          "from_mime": "image/png",
-          "to_mime": "image/jpeg"
-        }
-      ],
-      "status": "optimized-static-asset-not-wired"
+      "glb": "prep.stone.q-a1-6d5ea218.glb",
+      "bytes": 21392,
+      "sha256": "6d5ea218a12e407cdc1ca0d272eb110db89d25a6313e10a86c330fa47b903e33",
+      "triangles": 408,
+      "vertices": 608,
+      "materials": 3,
+      "textures": 0,
+      "texture_changes": [],
+      "status": "native-space-q-a1-integration-candidate",
+      "source": "Kitchen_3Drawers by Quaternius",
+      "license": "CC0-1.0",
+      "replaces_sha256": "bf6c47a1d8451c669ffaadcfd7ce736e2daa74dc3abfdc9e87ecd18c2830c841",
+      "thumbnail": "prep.stone.q-a1-6d5ea218.png",
+      "thumbnail_sha256": "c3da484f44ad28b68c3f2b4aebf86f6a28046c54209359df453f12b1d81200ba",
+      "notice": "prep.stone.q-a1-6d5ea218.NOTICE.txt",
+      "notice_sha256": "e18ef744b5c15b8e97422ae62c79a8307f98201419912f9179ada8e0dc6b644e",
+      "release": "furniture-prep-stone-q-a1"
     },
     {
       "sku": "sink.steel",
-      "glb": "sink.steel.glb",
-      "bytes": 270888,
-      "sha256": "1c746df92945965314c16f68c255a561890cfc24f191185074aab2a9436d8968",
-      "source_bytes": 1345952,
-      "saved_percent": 79.87,
-      "triangles": 1222,
-      "texture_changes": [
-        {
-          "image_view": 2,
-          "old_bytes": 1270064,
-          "new_bytes": 194938,
-          "from_mime": "image/png",
-          "to_mime": "image/jpeg"
-        }
-      ],
-      "status": "optimized-static-asset-not-wired"
+      "glb": "sink.steel.q-s1-2348a4ee.glb",
+      "bytes": 35168,
+      "sha256": "2348a4ee9a11007dca5cced777c45a8c1565609e34082edbbbc0100e8cd08694",
+      "triangles": 444,
+      "vertices": 1332,
+      "materials": 5,
+      "textures": 0,
+      "texture_changes": [],
+      "status": "native-space-q-s1-integration-candidate",
+      "source": "Kitchen_Sink by Quaternius, derived through Q-A1",
+      "license": "CC0-1.0",
+      "replaces_sha256": "1c746df92945965314c16f68c255a561890cfc24f191185074aab2a9436d8968",
+      "thumbnail": "sink.steel.q-s1-2348a4ee.png",
+      "thumbnail_sha256": "eff5244bbdd790bf21fa2fdb59b32ad6cb30d0b1482de3ebb6bf7764ffb13b03",
+      "notice": "sink.steel.q-s1-2348a4ee.NOTICE.txt",
+      "notice_sha256": "9a0ae0ce1ebd2650a54208839d3359f14a1819644148a9a81814094685db3e50",
+      "release": "furniture-sink-steel-q-s1"
     },
     {
       "sku": "easel.starter",

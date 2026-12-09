@@ -4,7 +4,8 @@
  */
 import {FURNITURE_CATALOG,furnitureObstacles} from './furniture-catalog.js';
 import {furnitureActionApproach} from './furniture-catalog.js';
-import {furniturePoint} from './furniture-transform.js';
+import {furniturePoint,furniturePose} from './furniture-transform.js';
+import {sofaTransitionPose} from './sofa-transition.js';
 import {findPath} from './navigation.js';
 import {SOFA_POSE,SOFA_APPROACH} from './pose-config.js';
 import {occupiedReadingSeats,readingHouseholdActors} from './reading-journey.js';
@@ -85,4 +86,15 @@ export function chooseTvSofa(root,residentId,tvId){
     if(score<bestScore){best=view;bestScore=score;}
   }
   return best;
+}
+
+/** Restore presentation from an already persisted native using-seat owner.
+ * No clock tick, domain position mutation or additional saved visual phase.
+ */
+export function restoredTvSeat(world,action){
+  if(action?.id!=='tv'||action.phase!=='using'||
+    typeof action.watchSeatInstanceId!=='string'||typeof action.targetInstanceId!=='string'||
+    !tvSofaView(world,action.watchSeatInstanceId,action.targetInstanceId))return null;
+  const pose=furniturePose(world,'sofa',sofaTransitionPose({progress:1}),action.watchSeatInstanceId);
+  return pose?{seatId:action.watchSeatInstanceId,progress:1,pose}:null;
 }

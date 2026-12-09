@@ -86,11 +86,11 @@ test('3D ray selects the exact purchased sofa instance, unlike the default sofa'
 });
 test('visual sit and exit stay bound to action target; Meshy seat contact is per instance',()=>{
  assert.match(game,/sofaVisualTargets=\{alex:null,mira:null\}/);
- assert.match(game,/sofaVisualTargets.alex=alexDining\?game\.action\.diningSeatInstanceId:[\s\S]*?alexReadingSeated[\s\S]*?\(alexWatchSeat\|\|game.action\?\.targetInstanceId\)\|\|null/);
- assert.match(game,/sofaVisualTargets.mira=miraDining\?game\.otherSim\.action\.diningSeatInstanceId:[\s\S]*?miraReadingSeated[\s\S]*?\(miraWatchSeat\|\|game.otherSim.action\?\.targetInstanceId\)\|\|null/);
+ assert.match(game,/sofaVisualTargets.alex=alexDining\?alexAction\.diningSeatInstanceId:[\s\S]*?alexReadingSeated[\s\S]*?\(alexWatchSeat\|\|alexAction\?\.targetInstanceId\)\|\|null/);
+ assert.match(game,/sofaVisualTargets.mira=miraDining\?miraAction\.diningSeatInstanceId:[\s\S]*?miraReadingSeated[\s\S]*?\(miraWatchSeat\|\|miraAction\?\.targetInstanceId\)\|\|null/);
  assert.match(game,/const alexSeatBase=sofaTransitionPose\(sofaStates.alex\)/);
  assert.match(game,/const miraSeatBase=sofaTransitionPose\(sofaStates.mira\)/);
- assert.match(game,/makeSofaSeat=\(instanceId=null,romanticSlot=null\)=>/);
+ assert.match(game,/makeSofaSeat=\(instanceId=null,romanticSlot=null,options\)=>/);
  assert.match(game,/furnitureInstance\(game.world,'sofa',instanceId\)/);
  assert.match(game,/alexSeatInstanceId=sofaVisualTargets.alex/);
  assert.match(game,/seat:seatContactEnabled\?\(gardenSeatPose\?outdoorBenchSurface\(game.world,benchVisualTargets.alex\):alexDiningVisual&&/);

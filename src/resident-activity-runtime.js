@@ -31,6 +31,8 @@ import {ACTIONS,actionDuration,chooseAction,arrive,tick,evaluateAutonomy,rankEli
 import {recordTaskOutcome,captureTaskLeisure,settleTaskLeisure,syncRecurringTasks} from './recurring-tasks.js';
 import {ACTOR_RADIUS,findPath,isWalkable,isClearLine,nearestWalkable} from './navigation.js';
 import {resolveActionFurniture,furnitureActionApproach} from './furniture-catalog.js';
+import {storageExitElapsed} from './storage-contact.mjs';
+import {meshyFurnitureSpec} from './meshy-furniture-policy.js';
 import {MIRROR_SPEECH_DURATION,MIRROR_SPEECH_XP,switchLampAtArrival} from './furniture-interactions.js';
 import {DISH_AUTO_WASH_THRESHOLD,settlePhysicalDishWash,chooseKitchenPlan,cookingSourceValid,canCookRecipe,finishKitchenRecipe,kitchenRecipe,kitchenQualityId,COOKING_SKILL_ID,KITCHEN_RECIPES,hasKitchenServing,takeKitchenServingDetails,recordDirtyDish,shouldEatFreshKitchenMeal} from './kitchen.js';
 import {chooseDiningSeat,diningSeatApproach} from './dining.js';
@@ -205,9 +207,20 @@ function ordinaryStopOwner(root,id,expectedAction){
 export function ordinaryPersonalStopAllowed(root,id,expectedAction){
  return ordinaryStopOwner(root,id,expectedAction)!==null;
 }
+export function ordinaryPersonalStopRelease(root,id,expectedAction){
+ if(!ordinaryStopOwner(root,id,expectedAction))return null;
+ const fixture=resolveActionFurniture(root.world,expectedAction.id,expectedAction.targetInstanceId);
+ return storageExitElapsed(expectedAction,fixture?.instanceId,
+   fixture&&meshyFurnitureSpec(fixture.itemDefinitionId)?.articulation);
+}
 export function applyOrdinaryPersonalStop(root,id,expectedAction){
  const actor=ordinaryStopOwner(root,id,expectedAction);
  if(!actor)return false;
+ // The confirmed owner command retains the furniture branch's safe hand/part
+ // release. Plan and adopt the same elapsed-only change through the existing
+ // V1/City writer; the UI must never mutate a live action before persistence.
+ const release=ordinaryPersonalStopRelease(root,id,expectedAction);
+ if(release!==null){actor.action.elapsed=release;return true;}
  if(nativeSoloIds(root).includes(id))return cancelAdditionalResidentAction(root,id);
  // Retain the established v1 Alex/Mira cancellation behavior.
  actor.action=null;actor.activitySession=null;

@@ -1,8 +1,9 @@
-import {createNativeKitchenMotion} from './a5-kitchen-motion.mjs';
+import {createNativeKitchenMotion,hasFittedCookware,nativeStandingKitchenPrefab} from './a5-kitchen-motion.mjs';
+import {washProfileForSku} from './wash-workspace.mjs';
 import {createOutdoorMotion} from './outdoor-character-motion.js';
 import {bedSkinSupport,placeBedSkin} from './meshy-bed-runtime.js';
 import {MIRA_MESHY_URL,miraHasClips,miraClipFor,
-  miraMeshPlacement,canShowMiraMeshy} from './meshy-mira-policy.js?v=1.2q';
+  miraMeshPlacement,canShowMiraMeshy} from './meshy-mira-policy.js?v=1.2q-tv1';
 import {MIRA_SOFA_CLIP,MIRA_SOFA_DURATION,miraSofaClipTime,miraSofaOffset}
   from './meshy-mira-sofa.js';
 import {MIRA_SLEEP_CLIP,MIRA_SLEEP_DURATION,miraBedPose,createMiraBedController}
@@ -18,7 +19,7 @@ import {createMeshyMusicController} from './meshy-music-runtime.js';
 import {createMeshyPaintingController} from './meshy-painting-runtime.js';
 
 import {createSkinnedSeatController} from './meshy-seat-runtime.js';
-import {MESHY_SEAT_RIG_PROFILE} from './meshy-visual-policy.js?v=1.2q';
+import {MESHY_SEAT_RIG_PROFILE,playLegacyClipImmediately} from './meshy-visual-policy.js?v=1.2q';
 // Both GLBs use the same Mixamo bone names. These ankle-to-sole distances
 // come from Mira's skinned shoes in the last frame of Look_Back_and_Sit.
 const miraSeatProfile={...MESHY_SEAT_RIG_PROFILE,soleDrops:[.13940,.14058]};
@@ -55,7 +56,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
   const state={ready:false,status:'loading',error:null,
     root:null,model:null,clip:null,visible:false,base:null,
     seatRuntime:null,sofaReady:false,sofaOffset:{x:0,z:0},sofaRelease:null,
-    bedReady:false,bedRuntime:null,fridgeRuntime:null,readingRuntime:null,musicRuntime:null,kitchenRuntime:null,paintingRuntime:null,
+    bedReady:false,bedRuntime:null,fridgeRuntime:null,readingRuntime:null,musicRuntime:null,kitchenRuntime:null,paintingRuntime:null,cookBaseTargetId:null,
     showerRuntime:null,hugRuntime:null,walkDuration:0,toiletReady:false};
   function attach(asset){
     const model=asset.resource.instantiateRenderEntity();
@@ -86,7 +87,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
           'Look_Back_and_Sit','Sit_to_Stand_Transition_F',
           'Step_to_Sit_Transition','Wave_for_Help_1',MIRA_SLEEP_CLIP].includes(clip.name)
       );
-      model.anim.baseLayer.play('Idle_7');
+      playLegacyClipImmediately(model.anim.baseLayer,'Idle_7');
       model.anim.playing=false;
       rig.avatar.addChild(root);
       if(model.findByName)try{
@@ -287,6 +288,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
       controllerReady:Boolean(state.kissRuntime?.ready),
       ...(state.kissRuntime?.status?.()||{})};},
     get moodHead(){return state.visible?state.model?.findByName('mixamorig:Head')??null:null;},
+    get storageRig(){return state.ready&&state.visible&&state.model?{model:state.model,base:rig.avatar,native:true}:null;},
     get ready(){return state.ready;},
     get status(){return state.status;},
     get error(){return state.error;},
@@ -296,7 +298,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
       showerBusy=false,showerFrame=null,
       toiletBusy=false,toiletFrame=null,
       fridgeBusy=false,fridgeFrame=null,readingElapsed=null,
-      readingStage=null,readingStepElapsed=0,outdoorFrame=null,musicFrame=null,diningFrame=null,paintingFrame=null,kitchenFrame=null}={}){
+      readingStage=null,readingStepElapsed=0,outdoorFrame=null,musicFrame=null,diningFrame=null,paintingFrame=null,kitchenFrame=null,storageContact=false}={}){
       const show=canShowMiraMeshy({
         preferred:preferred&&(!hugFrame?.active||Boolean(state.hugRuntime?.ready))&&
           (!kissFrame?.active||Boolean(state.kissRuntime?.ready)),ready:state.ready,actionId,
@@ -321,6 +323,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
         state.visible=show;
       }
       if(!show||!state.model){
+        state.cookBaseTargetId=null;
         state.readingRuntime?.setFrame(null);
         state.musicRuntime?.setFrame(null);
         state.outdoorRuntime?.setFrame(null);
@@ -342,6 +345,12 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
       state.musicRuntime?.setFrame(actionId==='music'?musicFrame:diningFrame,paused);
       state.paintingRuntime?.setFrame(actionId==='paint'?paintingFrame:null,paused);
       state.kitchenRuntime?.setFrame(kitchenFrame,paused);
+      const fittedCooking=Boolean(state.kitchenRuntime?.ready&&kitchenFrame?.kind==='cook'&&
+        hasFittedCookware(kitchenFrame.frame?.sku));
+      const fittedWash=Boolean(state.kitchenRuntime?.ready&&kitchenFrame?.kind==='wash'&&
+        washProfileForSku(kitchenFrame.frame?.sku));
+      const fixedKitchenBase=fittedCooking||fittedWash;
+      if(!fixedKitchenBase)state.cookBaseTargetId=null;
       state.hugRuntime?.setFrame(hugFrame,paused);
       state.kissRuntime?.setFrame(kissFrame,paused);
       const shower=actionId==='shower'||showerBusy;
@@ -362,7 +371,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
         if(state.clip!==target){
           // Walking time is explicitly scrubbed at speed=0; NEVER leave a
           // timed crossfade pending (0.7j sitting-sleep regression).
-          if(gait)anim.baseLayer.play(target);
+          if(gait)playLegacyClipImmediately(anim.baseLayer,target);
           else{
             anim.speed=1;
             anim.baseLayer.transition(target,.16);
@@ -390,7 +399,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
         });
         if(!pose)return true;
         if(state.clip!==pose.clip){
-          anim.baseLayer.play(pose.clip);
+          playLegacyClipImmediately(anim.baseLayer,pose.clip);
           state.clip=pose.clip;
         }
         state.sofaRelease=null;
@@ -405,7 +414,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
       if(sofa){
         state.bedRuntime?.setFrame(null);
         if(state.clip!==MIRA_SOFA_CLIP){
-          anim.baseLayer.play(MIRA_SOFA_CLIP);
+          playLegacyClipImmediately(anim.baseLayer,MIRA_SOFA_CLIP);
           state.clip=MIRA_SOFA_CLIP;
           state.sofaRelease=null;
         }
@@ -437,7 +446,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
           // completes and leaves Mira visibly sitting during sleep.
           // End of Look_Back_and_Sit and start of sleep are adjacent seated
           // poses in the audited GLB, so switch them immediately, then sample.
-          anim.baseLayer.play(pose.clip);
+          playLegacyClipImmediately(anim.baseLayer,pose.clip);
           state.clip=pose.clip;
         }
         state.sofaRelease=null;
@@ -499,6 +508,38 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
          anim.speed=1;anim.playing=!paused;
          return true;
        }
+      if(storageContact&&!walking&&['dresser','wardrobe'].includes(actionId)){
+        // Same deterministic authored idle source on live and cold entry.
+        // The shared storage solver runs after both body and furniture.
+        const clip='Idle_7',layer=anim.baseLayer;
+        if(state.clip!==clip||layer.activeState!==clip||layer.transitioning||layer.activeStateCurrentTime!==0)
+          playLegacyClipImmediately(layer,clip);
+        state.clip=clip;state.sofaRelease=null;
+        state.model.setLocalPosition(state.base.x,state.base.y,state.base.z);
+        anim.speed=0;anim.playing=true;layer.activeStateCurrentTime=0;
+        return true;
+      }
+      if(fixedKitchenBase){
+        // One already established stable source-pose lifecycle for admitted
+        // contact actions. A looping gesture must not move the shoulder
+        // workspace underneath either the stove or the wash plate.
+        const clip='Idle_7',layer=anim.baseLayer;
+        const targetId=fittedCooking?kitchenFrame.frame.targetId:
+          'wash:'+kitchenFrame.frame.targetId+':'+kitchenFrame.frame.sku;
+        const resetBase=state.cookBaseTargetId!==targetId||state.clip!==clip||
+          layer.activeState!==clip||layer.transitioning||layer.activeStateCurrentTime!==0;
+        if(resetBase)playLegacyClipImmediately(layer,clip);
+        state.clip=clip;state.cookBaseTargetId=targetId;state.sofaRelease=null;
+        state.model.setLocalPosition(state.base.x,state.base.y,state.base.z);
+        anim.speed=0;anim.playing=true;layer.activeStateCurrentTime=0;
+        // This adapter runs after script postUpdate. An immediate clip switch
+        // has just evaluated base joints, so finish the same rendered frame
+        // with the existing kitchen controller. Steady frames solve only in
+        // postUpdate; this late writer restores their owned stance/held pose.
+        if(resetBase&&fittedCooking)state.kitchenRuntime.apply();
+        state.kitchenRuntime.restorePaused?.();
+        return true;
+      }
        const clip=['lamp','mirror','dresser','wardrobe','paint','cook','prep','wash'].includes(actionId)&&!walking
         ?'Listening_Gesture'
         :miraClipFor({walking,social:hugFrame?.active?null:social});
@@ -506,7 +547,12 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
         state.sofaRelease={remaining:.2,offset:{...state.sofaOffset}};
       }
       if(state.clip!==clip){
-        anim.baseLayer.transition(clip,.20);
+        // Cold pause cannot advance an idle-to-prep crossfade. Evaluate the
+        // same selected source clip before the late prep admission/hold.
+        if(paused&&clip==='Listening_Gesture'&&state.kitchenRuntime?.ready&&
+          nativeStandingKitchenPrefab(kitchenFrame)!==null)
+          playLegacyClipImmediately(anim.baseLayer,clip);
+        else anim.baseLayer.transition(clip,.20);
         state.clip=clip;
       }
       if(state.sofaRelease){
@@ -522,11 +568,15 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
       }
       anim.speed=1;
       anim.playing=!paused;
+      // The base-position writer runs even while paused. Restore the held
+      // prep pose here as well as after Anim; never depend on event order.
+      state.kitchenRuntime?.restorePaused?.();
       return true;
     },
     reset(){
+      state.cookBaseTargetId=null;
       if(!state.ready)return;
-      state.model.anim.baseLayer.play('Idle_7');
+      playLegacyClipImmediately(state.model.anim.baseLayer,'Idle_7');
       state.model.anim.playing=false;
       state.clip='Idle_7';
       state.sofaOffset={x:0,z:0};

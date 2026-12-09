@@ -1,0 +1,11 @@
+Gothic Commode 01, Kirill Sannikov / Poly Haven, CC0-1.0.
+https://polyhaven.com/a/GothicCommode_01
+https://polyhaven.com/license
+Source glTF SHA256 290602a9d999ddff0073288758e162fbfbb69834c0cd93e83f6691996e94d775
+Source geometry buffer SHA256 1a1d7b7840d7357a21a4825a10df00b7957355c21babced7864592593bd97293
+LifeSim derivative: metre/front orientation and proportions, named existing drawer parts,
+shortened upper tray rear/thinner rim for real clearance, upper brass bar pulls.
+Original wood texture maps and carved facade retained. Upper drawer alone moves.
+Original supplier preview renders and website text/logos are not included.
+This asset notice does not license unrelated project code.
+Tabletop depth extended by 7% to retain the complete original support region, including its boundary.

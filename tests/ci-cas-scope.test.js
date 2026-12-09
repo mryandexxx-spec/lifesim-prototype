@@ -8,7 +8,7 @@ test('CAS affected lane planning is conservative and retains milestone coverage'
  assert.deepEqual(planCasScopes(['src/camera-gestures.js']),[]);
  for(const p of ['src/a5-admission.mjs','src/character-library.js','src/resident-population.js','src/resident-registry.js'])
   assert.deepEqual(planCasScopes([p]),['admission'],p);
- assert.deepEqual(planCasScopes(['tests/a5-seat-browser.py']),['seat']);
+ assert.deepEqual(planCasScopes(['tests/a5-seat-browser.py']),['seat','chair']);
  assert.deepEqual(planCasScopes(['tests/a5-f3c-pool.test.js']),['overlays','final']);
  assert.deepEqual(planCasScopes(['tests/a5-f3b-utility.test.js']),['kitchen','care']);
  for(const p of ['src/a5-admission.mjs','tests/a5-seat-browser.py','tests/a5-f3b-utility.test.js','licenses/cas-a5/notice.txt'])
@@ -34,7 +34,7 @@ test('CAS world workflow keeps native tests, all browser lanes, pinned WebKit an
  assert.ok(target.includes('git diff --name-only --no-renames -z "$CI_BASE_SHA" HEAD'));
  assert.ok(target.includes('scopes: ${{ needs.targeted.outputs.cas_world_scopes }}'));
  assert.ok(target.includes("needs.targeted.outputs.cas_world_qa == 'true'"));
- for(const lane of CAS_SCOPES.filter(s=>s!=='seat')){
+ for(const lane of CAS_SCOPES.filter(s=>!['seat','chair'].includes(s))){
   assert.ok(browser.includes("if scope in ('all','"+lane+"'):"),lane);
   assert.ok(browser.includes("completed.append('"+lane+"')"),lane);
  }
@@ -51,6 +51,102 @@ test('CAS world workflow keeps native tests, all browser lanes, pinned WebKit an
  assert.ok(w.includes('python -u game/tests/a5-seat-browser.py'));
 });
 
+test('copper cooking probes and exact assets select the existing kitchen lane',()=>{
+ for(const p of [
+  'tests/copper-cooking-browser.py','tests/copper-cooking-seed.mjs',
+  'assets/props/copper-pot-a1-f8886e25.glb','assets/props/copper-spoon-a1-73510947.glb'
+ ]){
+  assert.deepEqual(planCasScopes([p]),['kitchen'],p);
+  assert.deepEqual(planCasScopes([p],{milestone:true}),CAS_SCOPES,p);
+ }
+ assert.deepEqual(planCasScopes(['assets/props/chef-knife-a2-b7ca78a3.glb']),[]);
+ assert.deepEqual(planCasScopes(['README.md']),[]);
+});
+test('six-case cooking evidence stays inside the bounded existing kitchen job',()=>{
+ const w=read('.github/workflows/cas-a5-world.yml');
+ assert.ok(w.includes('if [ "$SCOPE" = kitchen ]; then\n            (cd game && node tests/copper-cooking-seed.mjs ../seed.json ../seed-copper.json)'));
+ const start=w.indexOf('      - name: Qualified cooker pose, grip and six bounded lifecycle cases\n');
+ assert.ok(start>=0);
+ const end=w.indexOf('      - uses: actions/upload-artifact@v4',start);
+ assert.ok(end>start);
+ const block=w.slice(start,end);
+ assert.ok(block.includes("if: matrix.scope == 'kitchen'"));
+ assert.ok(block.includes('timeout-minutes: 8'));
+ assert.ok(block.includes('timeout --kill-after=15s 450s python -u game/tests/copper-cooking-browser.py'));
+ assert.ok(block.includes('CAS_LANE_PASS kitchen'));
+ assert.ok(w.includes('evidence/copper-*.json')&&w.includes('evidence/copper-*.png'));
+ assert.ok(!w.includes('actions/download-artifact'));
+});
+
+test('measured modern cooker assets and QA stay in kitchen, preserving shared scope',()=>{
+ for(const p of ['assets/furniture/meshy-room-v2/kitchen_stove.glb','assets/furniture/meshy-room-v2/thumbnails/stove.modern.b2-1234abcd.png','tests/modern-stove-contact-geometry.mjs','tests/modern-stove-contact.test.js','tests/modern-stove-thumbnail.py']){
+  assert.deepEqual(planCasScopes([p]),['kitchen'],p);
+  assert.deepEqual(planCasScopes([p],{milestone:true}),CAS_SCOPES,p);
+  assert.deepEqual(planCasScopes([p,'src/game.js']),CAS_SCOPES,p);
+ }
+ const w=read('.github/workflows/cas-a5-world.yml');
+ assert.ok(w.includes('cp game/tests/modern-stove-contact-geometry.mjs game/site/qa/'));
+ assert.ok(w.includes('evidence/modern-*.json')&&w.includes('evidence/modern-*.png')&&w.includes('evidence/cooking-pose-summary.json'));
+});
+
+test('B2.3 stone and fitted prep QA stay bounded while shared and milestone retain eight CAS lanes',()=>{
+ for(const p of [
+  'assets/furniture/meshy-room-v3/prep.stone.q-a1-6d5ea218.glb',
+  'assets/furniture/meshy-room-v3/prep.stone.q-a1-6d5ea218.NOTICE.txt',
+  'assets/furniture/meshy-room-v3/thumbnails/prep.stone.q-a1-6d5ea218.png',
+  'src/prep-board-visual.mjs','src/prep-worktop-profile.mjs','tests/prep-stone-contact.test.js',
+  'tests/fitted-prep-routing.test.js','tests/prep-oak-b1-browser-setup.py',
+  'tests/prep-worktop-browser.py','tests/prep-worktop-observer.mjs'
+ ]){
+  assert.deepEqual(planCasScopes([p]),['kitchen'],p);
+  assert.deepEqual(planCasScopes([p],{milestone:true}),CAS_SCOPES,p);
+  assert.deepEqual(planCasScopes([p,'src/game.js']),CAS_SCOPES,p);
+  assert.deepEqual(planCasScopes([p,'src/a5-kitchen-motion.mjs']),CAS_SCOPES,p);
+ }
+ assert.deepEqual(planCasScopes(['src/a5-kitchen-motion.mjs']),CAS_SCOPES);
+ for(const p of ['assets/furniture/meshy-room-v3/unrelated.glb','assets/furniture/meshy-room-v2/kitchen_sink_cabinet.glb'])
+  assert.deepEqual(planCasScopes([p]),[],p);
+});
+
+test('B2.3 prep workflow has two exact isolated SKU shards and retains the 430-second bound',()=>{
+ const w=read('.github/workflows/ci-targeted.yml');
+ const start=w.indexOf('  prep-oak-webkit:\n'),end=w.indexOf('  chair-legacy-recovery:\n',start);
+ assert.ok(start>=0&&end>start);
+ const block=w.slice(start,end);
+ assert.ok(block.includes("github.head_ref == 'feat/furniture-b2-3-prep-stone'"));
+ assert.ok(block.includes("github.base_ref == 'fix/furniture-visual-ownership-b0'"));
+ assert.ok(block.includes("needs.targeted.outputs.domain_phase == 'true'"));
+ assert.ok(block.includes('fail-fast: false')&&block.includes('max-parallel: 2'));
+ assert.ok(block.includes('["prep.oak","prep.stone"]')&&block.includes("|| '[\"prep.oak\"]'"));
+ assert.ok(block.includes('PREP_WORKTOP_SKU: ${{ matrix.sku }}'));
+ assert.ok(block.includes('ref: ${{ github.sha }}'));
+ assert.ok(block.includes('timeout-minutes: 14')&&block.includes('timeout-minutes: 8'));
+ assert.equal(block.split('python -u game/tests/prep-oak-b1-browser-setup.py').length-1,1);
+ assert.equal(block.split('timeout --kill-after=15s 430s python -u game/tests/a5-world-browser.py webkit kitchen').length-1,1);
+ assert.ok(block.includes('python -m py_compile game/tests/prep-oak-b1-browser-setup.py game/tests/prep-worktop-browser.py'));
+ assert.ok(block.includes('node --check game/tests/prep-worktop-observer.mjs'));
+ assert.ok(block.includes('node --check game/site/qa/prep-worktop-observer.mjs'));
+ assert.ok(block.includes('name: prep-worktop-${{ matrix.sku }}-integrated'));
+ assert.ok(block.includes('path: evidence/'));
+ assert.ok(!read('.github/workflows/cas-a5-world.yml').includes('PREP_WORKTOP_SKU'));
+});
+
+test('farm capability and exact assets select kitchen while shared/milestone preserve all lanes',()=>{
+ for(const p of ['src/wash-workspace.mjs','assets/furniture/meshy-room-v2/sink.farm.q-a1-72ded944.glb','assets/furniture/meshy-room-v2/sink.farm.q-a1-72ded944.NOTICE.txt','assets/furniture/meshy-room-v2/thumbnails/sink.farm.q-a1-72ded944.png','tests/wash-workspace.test.js','tests/sink-farm-contact.test.js','tests/wash-retail-browser.py']){
+  assert.deepEqual(planCasScopes([p]),['kitchen'],p);
+  assert.deepEqual(planCasScopes([p],{milestone:true}),CAS_SCOPES,p);
+  assert.deepEqual(planCasScopes([p,'src/game.js']),CAS_SCOPES,p);
+ }
+});
+
+test('B2.4 real farm release has a separate bounded exact-head wash gate and both prep shards',()=>{
+ const w=read('.github/workflows/ci-targeted.yml');
+ const block=w.slice(w.indexOf('  wash-farm-webkit:\n'),w.indexOf('  targeted:\n'));
+ assert.ok(block.includes("github.head_ref == 'feat/furniture-b2-4-sink-farm'")&&block.includes("github.base_ref == 'fix/furniture-visual-ownership-b0'"));
+ assert.ok(block.includes('tests/wash-retail-browser.py --prepare')&&block.includes('tests/sink-farm-contact.test.js'));
+ assert.ok(block.includes('timeout --kill-after=15s 430s python -u game/tests/a5-world-browser.py webkit kitchen'));
+ assert.ok(w.slice(w.indexOf('  prep-oak-webkit:'),w.indexOf('  chair-legacy-recovery:')).includes("github.head_ref == 'feat/furniture-b2-4-sink-farm'"));
+});
 test('world regression uses the same pinned derivative as Pages and a single versioned engine identity',()=>{
  const w=read('.github/workflows/cas-a5-world.yml'),html=read('index.html'),stage=read('scripts/stage-cas-runtime.py'),game=read('src/game.js');
  const alias='playcanvas.mjs?v=2.24.1-skin-93350c8b',digest='93350c8b02595872b6efc975185ceb4544e890122a2169b5f423fe51b9c80994';
@@ -63,5 +159,3 @@ test('world regression uses the same pinned derivative as Pages and a single ver
  assert.ok(game.includes('world-g2-runtime-phase.mjs?mob=2e-recovery1-skin1'));
  assert.ok(read('src/cas-create-ui.js').includes('&rev=13'));
 });
-
-

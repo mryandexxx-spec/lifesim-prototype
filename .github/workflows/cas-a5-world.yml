@@ -20,11 +20,11 @@ jobs:
     defaults:
       run:
         shell: bash
-    timeout-minutes: 12
+    timeout-minutes: ${{ matrix.scope == 'kitchen' && 14 || 12 }}
     strategy:
       fail-fast: false
       matrix:
-        scope: ${{ fromJSON(inputs.scopes || '["admission","locomotion","overlays","kitchen","care","final","seat"]') }}
+        scope: ${{ fromJSON(inputs.scopes || '["admission","locomotion","overlays","kitchen","care","final","seat","chair"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -73,24 +73,32 @@ jobs:
           else
             (cd game && node tests/a5-world-seed.mjs ../seed.json)
           fi
-          if [ "$SCOPE" = seat ]; then
-            (cd game && node tests/a5-world-seed.mjs ../g2-seed.json --g2 && node tests/a5-seat-seed.mjs ../g2-seed.json ../seat-seed.json && node tests/a5-seat-seed.mjs ../seed.json ../seat-morph-seed.json --morph)
+          if [ "$SCOPE" = kitchen ]; then
+            (cd game && node tests/copper-cooking-seed.mjs ../seed.json ../seed-copper.json)
+          fi
+          if [ "$SCOPE" = seat ] || [ "$SCOPE" = chair ]; then
+            extra=(); if [ "$SCOPE" = chair ]; then extra=(--chair); fi
+            (cd game && node tests/a5-world-seed.mjs ../g2-seed.json --g2 && node tests/a5-seat-seed.mjs ../g2-seed.json ../seat-seed.json "${extra[@]}" && node tests/a5-seat-seed.mjs ../seed.json ../seat-morph-seed.json --morph "${extra[@]}")
           fi
           (cd game && python -u scripts/cas-pages-layout.py --qa site)
+          if [ "$SCOPE" = kitchen ]; then
+            mkdir -p game/site/qa
+            cp game/tests/modern-stove-contact-geometry.mjs game/site/qa/
+          fi
           echo '93350c8b02595872b6efc975185ceb4544e890122a2169b5f423fe51b9c80994  game/site/vendor/playcanvas.mjs' | sha256sum -c -
       - name: Real configured-body marker correspondence
-        if: matrix.scope == 'admission' || matrix.scope == 'seat'
+        if: matrix.scope == 'admission' || matrix.scope == 'seat' || matrix.scope == 'chair'
         run: (cd game && node tests/a5-g2-marker-probe.mjs)
       - name: Execute isolated WebKit lane
-        timeout-minutes: 8
+        timeout-minutes: 10
         env:
           SCOPE: ${{ matrix.scope }}
         run: |
           set -euo pipefail
           echo "CAS_LANE_START $SCOPE $(date -u +%FT%TZ)"
           {
-          if [ "$SCOPE" = seat ]; then
-            timeout --kill-after=15s 450s python -u game/tests/a5-seat-browser.py
+          if [ "$SCOPE" = seat ] || [ "$SCOPE" = chair ]; then
+            timeout --kill-after=15s 555s python -u game/tests/a5-seat-browser.py
           elif [ "$SCOPE" = mob-r4 ]; then
             timeout --kill-after=15s 450s python -u game/tests/mob-r4-browser.py
           else
@@ -101,7 +109,14 @@ jobs:
           if grep -F 'GET /vendor/playcanvas.mjs HTTP/' evidence/cas-engine-http.log; then exit 1; fi
           echo '93350c8b02595872b6efc975185ceb4544e890122a2169b5f423fe51b9c80994  game/site/vendor/playcanvas.mjs' | sha256sum -c -
           echo "CAS_WORLD_RELEASE_ENGINE_PASS $SCOPE 93350c8b02595872b6efc975185ceb4544e890122a2169b5f423fe51b9c80994"
-          echo "CAS_LANE_PASS $SCOPE $(date -u +%FT%TZ)"
+          if [ "$SCOPE" != kitchen ]; then echo "CAS_LANE_PASS $SCOPE $(date -u +%FT%TZ)"; fi
+      - name: Qualified cooker pose, grip and six bounded lifecycle cases
+        if: matrix.scope == 'kitchen'
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          timeout --kill-after=15s 450s python -u game/tests/copper-cooking-browser.py
+          echo "CAS_LANE_PASS kitchen $(date -u +%FT%TZ)"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -113,8 +128,16 @@ jobs:
             evidence/world-walking.png
             evidence/world-motion-*.png
             evidence/world-motion-*.json
+            evidence/copper-*.json
+            evidence/copper-*.png
+            evidence/modern-*.json
+            evidence/modern-*.png
+            evidence/cooking-pose-summary.json
             evidence/world-motion-r4-*.webm
             evidence/*-seated.png
+            evidence/*-normal-camera.png
+            evidence/*-completed-camera.png
+            evidence/*-normal-camera.webm
             evidence/*-contact.json
             evidence/a5f2-seat.json
             evidence/mob-r4-*.json

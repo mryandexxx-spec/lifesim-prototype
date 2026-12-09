@@ -83,7 +83,8 @@ test('F2/F3 UI surfaces existing G2 chair and native utility commands',()=>{
  assert.match(dispatch,/const admitted=qualifiedLocalCommand\(residentId,queued\);\s*if\(!admitted\.ok\)\{[^\n]*return false;\}\s*const task=enqueueAction\(game\.actionQueues,admitted\.residentId,admitted\.command\);/);
  assert.equal((dispatch.match(/\benqueueAction\(/g)||[]).length,1,'qualified payload is the sole queue ingress');
  assert.ok(source.includes("$('action-button').disabled=id==='wash'&&!(game.kitchen?.dirtyDishes>0)"));
- assert.match(source,/const washing=item\.prefabId==='sink'&&residentIdsForSimulation\(game\)\.some/);
+ assert.match(source,/residentIdsForSimulation\(game\)\.map\(id=>getActor\(game,id\)\)/);
+ assert.match(source,/const active=Boolean\(actor\)&&item\.location==='home'&&!furnishMode/);
 });
 
 import {setHouseholdAutonomy} from '../src/household.js';
