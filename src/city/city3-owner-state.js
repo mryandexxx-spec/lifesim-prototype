@@ -7,6 +7,7 @@
  */
 import {parseCityEnvelope,restoreCityPartition,partitionNativeCheckpoint,partitionDetachedOwnerSlice,restoreDetachedOwnerSlice} from './persisted-state.js';
 import {catalogSnapshot} from './catalog.js';
+import {createSpatialGeometry,spatialPortal,spatialEdge,canEnterSpatialLot} from './spatial.js';
 import {createPopulationDirectory} from '../population-directory.js';
 import {indexPopulationIdentities} from '../population-directory.js';
 import {MAX_PEOPLE,MAX_PAIRS} from '../social-graph.js';
@@ -227,6 +228,53 @@ function lower(state,hid){
   people,personRows,households:{[hid]:h.domains},dwellings:{[a.dwellingId]:state.dwellings[a.dwellingId]},
   lots:{[a.lotId]:state.lots[a.lotId]},systems,histories:h.histories};
 }
+/** Residence and physical presence are distinct. An old WORLD03 preview
+ * is not a permanent invitation into an occupied private parcel. Only
+ * actual current native actor/queue/travel records are examined here.
+ * Historical route edges are conservatively retained as reservations
+ * until their active travel action completes; nothing is cancelled.
+ */
+function foreignOccupiedLots(state){
+ return new Set(Object.values(state.dwellings).filter(d=>d.householdId!==state.control.householdId).map(d=>d.lotId));
+}
+function controlledLotConflict(layout,spatial,closed){
+ const portalTouches=id=>closed.has(spatialPortal(spatial,id)?.lotId);
+ const edgeTouches=id=>{
+  const edge=spatialEdge(spatial,id)?.edge;
+  return Boolean(edge&&(portalTouches(edge.from)||portalTouches(edge.to)));
+ };
+ for(const [id,row] of Object.entries(layout.people)){
+  if(layout.linksByResident[id].dwellingId!==layout.activeDwellingId)continue;
+  const a=row.actor,p=a.place;
+  if(p?.kind==='lot'&&closed.has(p.lotId)||p?.kind==='street'&&edgeTouches(p.edgeId))return true;
+  if(a.action?.id==='travel'&&(portalTouches(a.action.fromPortalId)||portalTouches(a.action.toPortalId)||
+     a.action.edgeIds.some(edgeTouches)))return true;
+ }
+ return Object.values(layout.shared.travelGroups?.byId??{}).some(g=>portalTouches(g.toPortalId));
+}
+/** Internal derived planning geometry for the exact controlled owner.
+ * This only narrows the existing preview access; it does not mint a write
+ * token, expose private native worlds, or allow control of a neighbor.
+ * The City2 recovery binding and original topology are never changed.
+ */
+export function deriveCity3ControlledAccess(state,layout,topology){
+ return guarded(()=>{
+  need(state?.control?.householdId===topology?.mapping?.householdId&&
+   layout?.activeDwellingId===topology.mapping.dwellingId&&layout.schema===2,
+   'city3-access-context');
+  const occupied=new Set(Object.values(state.dwellings).map(d=>d.lotId)),closed=foreignOccupiedLots(state);
+  need(!controlledLotConflict(layout,topology.spatial,closed),'city3-private-lot-conflict');
+  const raw=copy(topology.spatial);
+  raw.lotAccess=raw.lotAccess.map(row=>closed.has(row.lotId)?{lotId:row.lotId,access:'closed'}:row);
+  const spatial=ok(createSpatialGeometry(topology.catalog,raw)).spatial;
+  // Only public parcel-level metadata is exposed to the UI-facing reader.
+  const lots=raw.lotAccess.map(row=>({lotId:row.lotId,
+   occupancy:occupied.has(row.lotId)?'occupied':'vacant',
+   access:closed.has(row.lotId)?'private':row.access,
+   canEnter:canEnterSpatialLot(spatial,row.lotId)}));
+  return Object.freeze({ok:true,spatial,lots:freeze(lots)});
+ });
+}
 function checkState(state,parsed,catalog,topology){
  jsonTree(state);
  need(state.schema===3&&state.control.householdId===parsed.binding.mapping.householdId,'city3-control-owner');
@@ -239,6 +287,10 @@ function checkState(state,parsed,catalog,topology){
  }
  const canonical=assemble(slices,parsed,catalog);
  same(state,canonical,'city3-partition-inverse');
+ // Structural validity alone cannot admit a visitor or reserved route
+ // through another household's private lot.
+ need(!controlledLotConflict(slices.find(s=>s.address.householdId===origin).layout,
+  topology.spatial,foreignOccupiedLots(canonical)),'city3-private-lot-conflict');
  return Object.freeze({ok:true,state:freeze(copy(state)),layouts:freeze(Object.fromEntries(slices.map(s=>[s.address.householdId,copy(s.layout)])))});
 }
 function decode(bytes){need(typeof bytes==='string'&&bytes.length<=STATE_LIMIT,'city3-state-size');let x;try{x=JSON.parse(bytes);}catch{throw Error('city3-state-json');}return x;}
@@ -311,6 +363,8 @@ export function projectCity3DraftResidence(sourceBytes,previousStateBytes,topolo
   const parsed=selected(sourceBytes,topology),previous=checkState(decode(previousStateBytes),parsed,catalog,topology);
   const old=previous.state,R=old.registry,origin=old.control.householdId,{id,lotId}=command;
   need(!own(old.lots,lotId)&&lotId!==topology.mapping.lotId,'city3-residence-lot-occupied');
+  need(!controlledLotConflict(previous.layouts[origin],topology.spatial,new Set([lotId])),
+   'city3-residence-lot-in-use');
   const profile=R.characterLibrary?.profilesById?.[id];
   need(profile&&R.identityHistoryOwner[id]===origin&&!own(profile,'lifeArchive')&&!own(old.people,id)&&
    !own(R.deletedCharacters?.byId??{},id)&&!own(R.referenceOwner,id),'city3-residence-unassigned-required');

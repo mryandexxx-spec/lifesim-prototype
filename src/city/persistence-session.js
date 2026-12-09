@@ -10,7 +10,8 @@ import {loadHousehold,newHousehold} from '../household.js';
 import {inspectV1Save} from '../qsk-09-save-safety.js';
 import {createCityBinding,createCityLegacyIntake,parseCityEnvelope,encodeCityEnvelope,readCitySourceFence,nativeRecoveryMaterial,upgradeCityEnvelopeForTravel} from './persisted-state.js';
 import {prepareCity3InitialEnvelope,parseCity3InitialEnvelope,parseCity3Envelope,prepareCity3CurrentEnvelope,prepareCity3DraftResidenceEnvelope} from './city3-envelope.js';
-import {projectCityOwnerLayouts} from './city3-owner-state.js';
+import {projectCityOwnerLayouts,deriveCity3ControlledAccess} from './city3-owner-state.js';
+import {previewNativeDestination} from './spatial-runtime.js';
 import {catalogSnapshot} from './catalog.js';
 import {captureNativeEffectOwner} from './native-effect-owner.js';
 import {captureEconomyIntent,projectEconomyIntent,adoptEconomyIntent} from './economy-owner.js';
@@ -487,6 +488,48 @@ export function openCity3StorageSession(storage,{sourceKey,key,lease,...options}
    verify(){if(slot.busy)return false;slot.busy=true;try{return checkPair().ok;}finally{slot.busy=false;}},
    exportBound(){if(slot.busy)return fail('city3-session-busy');slot.busy=true;try{const fresh=checkPair();return fresh.ok?{ok:true,text:outer}:fresh;}finally{slot.busy=false;}},
    retire(){if(slot.busy)return false;close(slot.blocked);return true;},
+   /** Read-only occupancy/permission projection. Never return the derived
+    * geometry or the private layouts to a map or route caller. */
+   readLotAccess(expectedState){
+    if(slot.busy)return fail('city3-session-busy');
+    slot.busy=true;
+    try{
+     const fresh=checkPair();if(!fresh.ok)return fresh;
+     if(expectedState!==current.envelope.state)return fail('stale-city3-state');
+     const state=current.envelope.state,layout=current.layouts[state.control.householdId];
+     const access=deriveCity3ControlledAccess(state,layout,topology);
+     if(!access.ok)return access;
+     const still=checkPair();if(!still.ok)return still;
+     return Object.freeze({ok:true,lots:access.lots});
+    }catch{return fail('city3-access-unqualified');}
+    finally{slot.busy=false;}
+   },
+   previewDestination(expectedState,lotId,participantIds){
+    if(slot.busy)return fail('city3-session-busy');
+    slot.busy=true;
+    try{
+     const fresh=checkPair();if(!fresh.ok)return fresh;
+     if(expectedState!==current.envelope.state)return fail('stale-city3-state');
+     if(typeof lotId!=='string'||!Array.isArray(participantIds)||participantIds.length<1||
+      participantIds.length>4||new Set(participantIds).size!==participantIds.length||
+      participantIds.some(id=>typeof id!=='string'))return fail('city3-destination-request');
+     const state=current.envelope.state,layout=current.layouts[state.control.householdId];
+     const access=deriveCity3ControlledAccess(state,layout,topology);
+     if(!access.ok)return access;
+     if(participantIds.some(id=>!own(layout.people,id)||layout.linksByResident[id]?.dwellingId!==layout.activeDwellingId))
+      return fail('city3-foreign-participant');
+     if(!access.lots.some(row=>row.lotId===lotId&&row.canEnter))return fail('destination-unavailable');
+     const native=restoreIndependentCheckpointBytes(JSON.stringify({kind:'mob-independent-checkpoint',schema:layout.schema,layout}),{spatial:access.spatial});
+     if(!native.ok||!equal(snapshotIndependentHousehold(native.root),layout))return fail('city3-access-native-inverse');
+     const route=previewNativeDestination(native.root,lotId,[...participantIds]);
+     if(!route.ok)return route;
+     if(!equal(snapshotIndependentHousehold(native.root),layout))return fail('city3-access-preview-mutated');
+     const still=checkPair();if(!still.ok)return still;
+     // A preview is information, not a queued command or handoff capability.
+     return {ok:true,request:copy(route.request),routes:copy(route.routes)};
+    }catch{return fail('city3-access-unqualified');}
+    finally{slot.busy=false;}
+   },
    cancelEconomy(preview){return previews.get(preview)?.kind==='economy'&&previews.delete(preview);},
    cancelResidence(preview){return previews.get(preview)?.kind==='residence'&&previews.delete(preview);},
    prepareResidence(expectedState,command){

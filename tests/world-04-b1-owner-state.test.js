@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {newHousehold,loadHousehold,setHouseholdAutonomy} from '../src/household.js';
+import {newHousehold,loadHousehold,setHouseholdAutonomy,advanceHouseholdRuntime} from '../src/household.js';
 import {createProfile} from '../src/trait-catalog.js';
 import {proposeCharacterCreation} from '../src/character-library.js';
 import {fourResidentFixture} from './world-03-four-fixture.mjs';
@@ -16,9 +16,11 @@ import {prepareCityOwnerMigration,verifyCityOwnerMigration,assembleCityOwnerStat
 import {catalogSnapshot,createCityCatalog} from '../src/city/catalog.js';
 import {acceptCareerOffer} from '../src/career-job-board.js';
 import {residentIdsForSimulation,setIndependentHouseholdControls} from '../src/resident-activity-runtime.js';
-import {snapshotIndependentHousehold} from '../src/resident-registry.js';
+import {snapshotIndependentHousehold,savedResidentActor} from '../src/resident-registry.js';
 import {prepareIndependentCheckpointWrite,restoreIndependentCheckpointBytes,validateCompactOwnerCheckpointBytes} from '../src/independent-migration-stage.js';
-import {partitionDetachedOwnerSlice,restoreDetachedOwnerSlice} from '../src/city/persisted-state.js';
+import {partitionDetachedOwnerSlice,restoreDetachedOwnerSlice,partitionNativeCheckpoint} from '../src/city/persisted-state.js';
+import {previewNativeDestination,enqueueNativeTravel,dispatchNativeTravel} from '../src/city/spatial-runtime.js';
+import {spatialEdge,spatialPortal,canEnterSpatialLot} from '../src/city/spatial.js';
 import {createProspectiveResidentialGeometry,createCompactResidentialWorld,compactNativeLotView} from '../src/city/native-lot.js';
 import {ownedEffectKey} from '../src/city/effect-address.js';
 import {captureNativeEffectOwner} from '../src/city/native-effect-owner.js';
@@ -811,4 +813,110 @@ test('WORLD-04 B2c.4 quota, reentry and ambiguous assignment preserve both exact
  ok(commitCity3RecoveryRestore(preview,{savedExportConfirmed:true}));
  assert.equal(x.storage.pair().source,x.original);assert.equal(x.storage.sourceWrites(),0);
  const next=x.open();assert.equal(next.status,'ready',next.reason);assert.deepEqual(next.state,parsed.envelope.state);
+});
+
+
+// B2c.5: a public WORLD03 preview ceases to authorize entry when its actual
+// parcel is occupied. These are native route previews, not live travel/UI.
+test('WORLD-04 B2c.5 actual occupancy closes only foreign homes and read-only route previews use current controlled actors',async t=>{
+ const x=await draftResidenceFixture(t),s=x.session,old=s.state,id=x.ids[0],before=x.f.writes();
+ const empty=ok(s.readLotAccess(old));
+ assert.deepEqual(empty.lots.find(l=>l.lotId==='sage-cottage'),{lotId:'sage-cottage',occupancy:'vacant',access:'preview',canEnter:true});
+ assert.ok(ok(s.previewDestination(old,'sage-cottage',['alex'])).routes.length===1);
+ assert.equal(x.f.writes(),before);assert.equal(s.state,old);
+ const proposal=ok(s.prepareResidence(old,{id,lotId:'sage-cottage'}));
+ ok(s.commitResidence(proposal.preview,{confirmed:true}));
+ const current=s.state,writes=x.f.writes(),bytes=ok(s.exportBound()).text;
+ refused(s.readLotAccess(old),'stale-city3-state');
+ refused(s.previewDestination(old,'sun-court',['alex']),'stale-city3-state');
+ refused(s.readLotAccess(copy(current)),'stale-city3-state');
+ const view=ok(s.readLotAccess(current));
+ assert.deepEqual(view.lots.find(l=>l.lotId==='sage-cottage'),{lotId:'sage-cottage',occupancy:'occupied',access:'private',canEnter:false});
+ assert.deepEqual(view.lots.find(l=>l.lotId===top.mapping.lotId),{lotId:top.mapping.lotId,occupancy:'occupied',access:'home',canEnter:true});
+ assert.deepEqual(view.lots.find(l=>l.lotId==='sun-court'),{lotId:'sun-court',occupancy:'vacant',access:'preview',canEnter:true});
+ assert.ok(Object.isFrozen(view.lots)&&view.lots.every(l=>Object.isFrozen(l)&&Object.keys(l).length===4));
+ assert.equal(view.spatial,undefined);
+ assert.ok(canEnterSpatialLot(top.spatial,'sage-cottage'),'original migration topology remains unchanged');
+ refused(s.previewDestination(current,'sage-cottage',['alex']),'destination-unavailable');
+ refused(s.previewDestination(current,'sun-court',[id]),'city3-foreign-participant');
+ refused(s.previewDestination(current,'sun-court',[x.ids[1]]),'city3-foreign-participant');
+ refused(s.previewDestination(current,'sun-court',['alex','alex']),'city3-destination-request');
+ for(const lotId of ['sun-court','birch-court',top.mapping.lotId]){
+  const preview=ok(s.previewDestination(current,lotId,['alex','mira']));
+  assert.equal(preview.routes.length,2);
+  for(const route of preview.routes)for(const edgeId of route.edgeIds){
+   const edge=spatialEdge(top.spatial,edgeId).edge;
+   assert.ok([edge.from,edge.to].every(portal=>spatialPortal(top.spatial,portal).lotId!=='sage-cottage'));
+  }
+  assert.equal(preview.preview,undefined,'route preview is not a write capability');
+ }
+ assert.equal(s.state,current);assert.equal(ok(s.exportBound()).text,bytes);assert.equal(x.f.writes(),writes);
+ assert.equal(s.retire(),true);
+ const next=x.open();assert.equal(next.status,'ready',next.reason);
+ assert.deepEqual(ok(next.readLotAccess(next.state)),view);
+ refused(next.previewDestination(next.state,'sage-cottage',['alex']),'destination-unavailable');
+});
+test('WORLD-04 B2c.5 real native queued, active and completed visit block assignment until the actual lot is vacated',async t=>{
+ const draft=waitingDraft(fresh(),'Waiting'),f=await fixture(t,draft.root),s=f.session,lotId='sage-cottage';
+ const cmd={id:draft.id,lotId},r=s.root,owner=captureNativeEffectOwner(r,top);
+ const enqueue=destination=>{
+  const preview=ok(previewNativeDestination(s.root,destination,['alex']));
+  return ok(s.travelCommand(s.root,{type:'enqueue',request:preview.request}));
+ };
+ const deny=()=>{
+  const selected=f.storage.getItem('bound'),prior=ok(prepareCity3InitialEnvelope(selected,top)),count=f.writes();
+  refused(prepareCity3DraftResidenceEnvelope(prior.bytes,cmd,top),'city3-residence-lot-in-use');
+  assert.equal(f.storage.getItem('bound'),selected);assert.equal(f.writes(),count);
+ };
+ enqueue(lotId);deny();
+ assert.ok(dispatchNativeTravel(r)>0);assert.equal(savedResidentActor(r,'alex').action.id,'travel');
+ ok(s.write());deny();
+ function walk(destination){
+  for(let i=0;i<2600;i++){
+   const a=savedResidentActor(r,'alex');
+   if(a.place?.lotId===destination&&!a.action&&!Object.keys(r.travelGroups.byId).length)return;
+   advanceHouseholdRuntime(r,.3,null,owner);
+  }
+  assert.fail('native route did not finish');
+ }
+ walk(lotId);ok(s.write());assert.equal(savedResidentActor(r,'alex').place.lotId,lotId);deny();
+ enqueue(top.mapping.lotId);deny(); // still physically on that lot
+ walk(top.mapping.lotId);ok(s.write());
+ const selected=f.storage.getItem('bound'),prior=ok(prepareCity3InitialEnvelope(selected,top)),count=f.writes();
+ const admitted=ok(prepareCity3DraftResidenceEnvelope(prior.bytes,cmd,top));
+ assert.equal(admitted.parsed.envelope.state.people[draft.id].clock.kind,'shared');
+ assert.equal(f.storage.getItem('bound'),selected);assert.equal(f.writes(),count);
+});
+test('WORLD-04 B2c.5 cold inverse rejects an otherwise valid native preview route to a now occupied neighbor',async t=>{
+ const x=await draftResidenceFixture(t),s=x.session,id=x.ids[0],hid=top.mapping.householdId,lotId='sage-cottage';
+ ok(s.commitResidence(ok(s.prepareResidence(s.state,{id,lotId})).preview,{confirmed:true}));
+ const bytes=ok(s.exportBound()).text,read=ok(parseCity3Envelope(bytes,top));
+ // Construct a strict old WORLD03 native route; the original topology is
+ // still valid recovery data but cannot authorize a private-home visit.
+ const root=nativeFromLayout(read.layouts[hid],top.spatial);
+ ok(enqueueNativeTravel(root,ok(previewNativeDestination(root,lotId,['alex'])).request));
+ const layout=snapshotIndependentHousehold(root);
+ ok(restoreIndependentCheckpointBytes(JSON.stringify({kind:'mob-independent-checkpoint',schema:layout.schema,layout}),{spatial:top.spatial}));
+ refused(projectCityOwnerLayouts(x.source,JSON.stringify(read.envelope.state),{...read.layouts,[hid]:layout},top),'city3-private-lot-conflict');
+ const city2=ok(parseCityEnvelope(x.source,top.catalog,top.mapping,undefined,top.spatial));
+ const partition=ok(partitionNativeCheckpoint(layout,city2.binding,city2.intake)).state;
+ const altered=JSON.parse(bytes);
+ altered.state.households[hid].systems.actionQueues=copy(partition.systems.actionQueues);
+ altered.state.households[hid].systems.travelGroups=copy(partition.systems.travelGroups);
+ for(const key of ['actionQueue','blockedQueue'])
+  for(const personId of Object.keys(partition.personRows[key]))altered.state.personRows[key][personId]=copy(partition.personRows[key][personId]);
+ refused(parseCity3Envelope(JSON.stringify(altered),top),'city3-private-lot-conflict');
+ assert.equal(ok(s.exportBound()).text,bytes);
+});
+test('WORLD-04 B2c.5 access reads refuse stale storage and lease, with no route or physical write',async t=>{
+ const x=await faultResidenceFixture(t),s=x.session,old=s.state;
+ assert.ok(ok(s.readLotAccess(old)).lots.length);
+ x.storage.values.set(SOURCE_KEY,x.original+' ');
+ const drift=x.storage.pair();
+ refused(s.previewDestination(old,'sage-cottage',['alex']),'stale-predecessor');
+ assert.equal(s.locked,true);assert.equal(x.open().reason,'city3-recovery-required');
+ assert.deepEqual(x.storage.pair(),drift);assert.equal(x.storage.boundWrites(),0);assert.equal(x.storage.sourceWrites(),0);
+ const y=await faultResidenceFixture(t);releaseSaveLease(y.options.lease);
+ refused(y.session.readLotAccess(y.session.state),'stale-city3-session');
+ assert.equal(y.storage.boundWrites(),0);assert.equal(y.storage.sourceWrites(),0);
 });
