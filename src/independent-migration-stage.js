@@ -9,7 +9,7 @@ import {projectEconomyIntent,adoptEconomyIntent} from './city/economy-owner.js';
 import {inspectV1Save} from './qsk-09-save-safety.js';
 import {loadHousehold,newHousehold,setHouseholdAutonomy,advanceHouseholdRuntime} from './household.js';
 import {detachLoadedV1Household,reassembleLoadedV1Household,createIndependentSoloHousehold,createDetachedHouseholdIndex,savedResidentActor,snapshotIndependentHousehold,isIndependentIntegratedHousehold} from './resident-registry.js';
-import {enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions,ordinaryPersonalStopAllowed,applyOrdinaryPersonalStop,playerPoolStopAllowed,applyPlayerPoolStop,dispatchAdditionalResidentQueues,tickAdditionalResidents,tickDetachedCompactCareAtClock} from './resident-activity-runtime.js';
+import {enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions,ordinaryPersonalStopAllowed,applyOrdinaryPersonalStop,playerPoolStopAllowed,applyPlayerPoolStop,dispatchAdditionalResidentQueues,tickAdditionalResidents,tickDetachedCompactCareAtClock,tickDetachedCompactCareDayRolloverAtClock,tickIndependentSoloHousehold} from './resident-activity-runtime.js';
 import {newActionQueues,restoreActionQueues,prepareQueueEdit,blockedActions,upgradeActionQueuesForTravel,restoreTravelActionQueues,enqueueAction} from './action-queue.js';
 import {spatialContext,residentAtHome} from './city/spatial-context.js';
 import {enqueueNativeTravel,cancelNativeTravel,parkAwayHomeHead,applyNativeTravelHandoff} from './city/spatial-runtime.js';
@@ -676,11 +676,11 @@ export function qualifyCompactLocalAction(raw,{topology,address,residentId,targe
  * No general effect owner, independent save, clock setter or runtime root
  * is returned; the city projector must still validate ALL owner layouts.
  */
-function requireCompactCareStepScope(before,address,after){
+function requireCompactCareStepScope(before,address,after,rollover=false){
  const s=before.shared,id=before.selectedId;
  assert(Object.keys(before.people).length===1&&before.linksByResident[id]?.dwellingId===address.dwellingId&&
   !before.autonomyEnabled&&!before.clock.paused&&after===before.clock.minutes+.3&&
-  Math.floor(before.clock.minutes/1440)===Math.floor(after/1440)&&
+  Math.floor(before.clock.minutes/1440)+(rollover?1:0)===Math.floor(after/1440)&&
   s.careerSystem?.byResident?.[id]===null&&!s.recruitmentSystem?.byResident?.[id]&&
   s.homeMarket?.orders?.length===0&&s.kitchen?.deliveries?.length===0&&s.kitchen?.pantryDeliveries?.length===0,
   'checkpoint-compact-step-scope');
@@ -697,10 +697,20 @@ export function takeVerifiedCompactCareOutput(result,raw,{topology,address}={}){
   !equal(topology.mapping,meta.mapping)||!equal(address,meta.address))return null;
  return meta.proof;
 }
-function stepCompactCareRoot(root,geometry,before,{topology,address,after,sportsWorld},retainProof=false){
+function stepCompactCareRoot(root,geometry,before,{topology,address,after,sportsWorld},retainProof=false,referenceRoot=null){
  const s=before.shared,id=before.selectedId,events=[];
- tickDetachedCompactCareAtClock(root,geometry,after,sportsWorld,events);
+ if(referenceRoot===null)tickDetachedCompactCareAtClock(root,geometry,after,sportsWorld,events);
+ else tickDetachedCompactCareDayRolloverAtClock(root,geometry,after,sportsWorld,events);
  const layout=snapshotIndependentHousehold(root);
+ if(referenceRoot!==null){
+  // The fresh independent native root runs its own clock and league driver.
+  // Never reuse the candidate league image or any mutable candidate root.
+  const referenceEvents=[];
+  assert(tickIndependentSoloHousehold(referenceRoot,.3,referenceEvents)===true,'checkpoint-compact-rollover-reference');
+  const reference=snapshotIndependentHousehold(referenceRoot);
+  assert(JSON.stringify(reference)===JSON.stringify(layout),'checkpoint-compact-rollover-reference-bytes');
+  nativeEqual(events,referenceEvents,'compact-rollover-reference-events');
+ }
  assert(layout.clock.minutes===after,'checkpoint-compact-step-clock');
  nativeEqual({...before.clock,minutes:after},layout.clock,'compact-step-clock');
  for(const key of ['world','shop','financialHistory','homeMarket','careerSystem','recruitmentSystem',
@@ -720,19 +730,34 @@ function stepCompactCareRoot(root,geometry,before,{topology,address,after,sports
   address:freezeCheckpointLayout(copy(address))}));
  return result;
 }
-export function advanceCompactCareOwnerAtCityClock(raw,{topology,address,after,sportsWorld}={}){
+export function advanceCompactCareOwnerAtCityClock(raw,options={}){
+ return advanceCompactCareOwnerAtCityClockImpl(raw,options,false);
+}
+/** B2c.17 qualification-only cold rollover. Two independently restored
+ * native roots must agree; no working root, save or time authority escapes. */
+export function advanceCompactCareOwnerDayRolloverAtCityClock(raw,options={}){
+ return advanceCompactCareOwnerAtCityClockImpl(raw,options,true);
+}
+function advanceCompactCareOwnerAtCityClockImpl(raw,{topology,address,after,sportsWorld},rollover){
  try{
   const verified=validateCompactOwnerCheckpointBytes(raw,{topology,address});
   if(!verified.ok)return verified;
   const before=verified.layout;
-  requireCompactCareStepScope(before,address,after);
+  requireCompactCareStepScope(before,address,after,rollover);
   const s=before.shared;
   const g=createProspectiveResidentialGeometry(topology,address.lotId);
   assert(g.ok,'checkpoint-compact-context');
   const w=restoreCompactResidentialWorld(s.world,g.geometry);
   assert(w.ok,'checkpoint-compact-world');
   const root=restoreNativeCheckpoint(copy(before),null,null,null,w.world);
-  return stepCompactCareRoot(root,g.geometry,before,{topology,address,after,sportsWorld});
+  let referenceRoot=null;
+  if(rollover){
+   const reference=readCompactOwnerCheckpoint(raw,{topology,address});
+   assert(reference.ok,'checkpoint-compact-rollover-reference');
+   referenceRoot=reference.root;
+   nativeEqual(snapshotIndependentHousehold(referenceRoot),before,'compact-rollover-reference-ingress');
+  }
+  return stepCompactCareRoot(root,g.geometry,before,{topology,address,after,sportsWorld},false,referenceRoot);
  }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-compact-step-unqualified');}
 }
 

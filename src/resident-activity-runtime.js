@@ -1738,10 +1738,18 @@ export function tickIndependentSoloHousehold(root,minutes,eventSink=null,ownerTo
  * No tagged/untagged delivery or monetary effects are admitted here.
  * No storage/lease or live city root is granted by this local adapter. */
 export function tickDetachedCompactCareAtClock(root,geometry,after,sportsWorld,eventSink){
+ return tickDetachedCompactCareAtClockImpl(root,geometry,after,sportsWorld,eventSink,false);
+}
+// B2c.17: explicit detached qualification of exactly one native step
+// crossing a day boundary. The installed same-day path is unchanged.
+export function tickDetachedCompactCareDayRolloverAtClock(root,geometry,after,sportsWorld,eventSink){
+ return tickDetachedCompactCareAtClockImpl(root,geometry,after,sportsWorld,eventSink,true);
+}
+function tickDetachedCompactCareAtClockImpl(root,geometry,after,sportsWorld,eventSink,rollover){
  const ids=nativeSoloIds(root),q=root.actionQueues,id=ids[0],actor=savedAdditionalActor(root,id);
  if(!isIndependentIntegratedHousehold(root)||spatialContext(root)||!compactNativeLotView(geometry,root.world)||
     ids.length!==1||!actor||root.paused||root.autonomy.enabled||
-    after!==root.minutes+.3||gameDayIndex(root.minutes)!==gameDayIndex(after)||
+    after!==root.minutes+.3||gameDayIndex(root.minutes)+(rollover?1:0)!==gameDayIndex(after)||
     root.careerSystem?.byResident?.[id]!==null||root.recruitmentSystem?.byResident?.[id]||
     root.socialAction||root.additionalSocial||root.phoneCalls?.active||root.sportsSharedWatch?.active||
     root.familyPlans?.mealTracks?.length||q?.byResident?.[id]?.length||q?.blockedByResident?.[id]?.length||

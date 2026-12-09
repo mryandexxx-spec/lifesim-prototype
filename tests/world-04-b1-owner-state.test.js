@@ -12,7 +12,7 @@ import {captureCityMigration,prepareCityMigration,commitCityMigration,prepareCit
  previewCity3InitialRecoveryRestore,commitCity3InitialRecoveryRestore} from '../src/city/persistence-session.js';
 import {memory,lockProvider,SOURCE_KEY,BOUND_KEY} from './world-02-c-storage-fixture.mjs';
 import {parseCityEnvelope,readCitySourceFence} from '../src/city/persisted-state.js';
-import {prepareCityOwnerMigration,verifyCityOwnerMigration,assembleCityOwnerState,restoreCityOwnerState,projectCityOwnerLayouts,captureCity3CompactHome,qualifyCity3CompactHomeAction,projectCity3CompactCareStep,beginCity3CompactCareSequence} from '../src/city/city3-owner-state.js';
+import {prepareCityOwnerMigration,verifyCityOwnerMigration,assembleCityOwnerState,restoreCityOwnerState,projectCityOwnerLayouts,captureCity3CompactHome,qualifyCity3CompactHomeAction,projectCity3CompactCareStep,projectCity3CompactCareDayRolloverStep,beginCity3CompactCareSequence} from '../src/city/city3-owner-state.js';
 import {catalogSnapshot,createCityCatalog} from '../src/city/catalog.js';
 import {acceptCareerOffer} from '../src/career-job-board.js';
 import {residentIdsForSimulation,setIndependentHouseholdControls} from '../src/resident-activity-runtime.js';
@@ -1612,4 +1612,52 @@ test('WORLD-04 B2c.16 full City3 batch refuses second or third step at the day b
   console.log('WORLD_B2C16_ATOMIC '+JSON.stringify({start:at,successfulDetachedSteps:successfulSteps,
    refusedStep:successfulSteps+1,partialWrites:0,partialAdoptions:0,explicitRetryWrites:1}));
  }
+});
+
+test('WORLD-04 B2c.17 detached native day rollover advances three owners once while same-day session still refuses',async t=>{
+ const at=1439.85,seed=copy(newHousehold('2026-11-21'));seed.minutes=at;
+ const root=loadHousehold(seed);setHouseholdAutonomy(root,false);
+ const x=await draftResidenceFixture(t,root),s=x.session,hid=top.mapping.householdId;
+ for(const [id,lotId] of [[x.ids[0],'sage-cottage'],[x.ids[1],'birch-court']]){
+  const p=ok(s.prepareResidence(s.state,{id,lotId}));ok(s.commitResidence(p.preview,{confirmed:true}));
+ }
+ const old=s.state,meta=s.meta,bytes=ok(s.exportBound()).text,source=x.f.storage.getItem('source'),writes=x.f.writes();
+ const read=ok(parseCity3Envelope(bytes,top));
+ assert.equal(old.clock.minutes,at);assert.equal(Object.keys(read.layouts).length,3);
+ const oracle=nativeFromLayout(read.layouts[hid],top.spatial),owner=captureNativeEffectOwner(oracle,top);
+ const events=advanceHouseholdRuntime(oracle,.3,null,owner);
+ const expected=snapshotIndependentHousehold(oracle);
+ const run=()=>ok(projectCity3CompactCareDayRolloverStep(x.source,JSON.stringify(old),top));
+ const result=run(),next=result.state;
+ assert.equal(result.summary.qualificationOnly,true);assert.equal(result.summary.steps,1);assert.equal(result.summary.owners,3);
+ assert.equal(next.clock.minutes,at+.3);assert.equal(Math.floor(next.clock.minutes/1440),1);
+ assert.deepEqual(result.layouts[hid],expected);assert.equal(result.summary.eventCounts[hid],events?.length??0);
+ assert.deepEqual(next.systems.sportsWorld,expected.shared.sportsWorld);
+ for(const key of ['calendar','socialGraph','artMarket'])assert.deepEqual(next.systems[key],old.systems[key]);
+ assert.deepEqual(next.registry,old.registry);assert.deepEqual(next.dwellings,old.dwellings);
+ for(const [id,l] of Object.entries(result.layouts)){
+  assert.deepEqual(l.clock,next.clock);assert.deepEqual(l.shared.sportsWorld,next.systems.sportsWorld);
+  const before=read.layouts[id];
+  assert.equal(before.shared.gardenRoutine.dayIndex,0);assert.equal(l.shared.gardenRoutine.dayIndex,1);
+  assert.equal(before.shared.poolAutoRoutine.dayIndex,0);assert.equal(l.shared.poolAutoRoutine.dayIndex,1);
+  assert.equal(before.shared.kitchen.lastPantryDay,0);assert.equal(l.shared.kitchen.lastPantryDay,1);
+  assert.deepEqual(l.shared.financialHistory,before.shared.financialHistory);
+  for(const [person,row] of Object.entries(l.people)){
+   assert.deepEqual(row.identity,before.people[person].identity);
+   if(l.linksByResident[person]?.dwellingId===l.activeDwellingId){
+    assert.deepEqual(l.runtimeClockByResident[person],next.clock);
+   }
+  }
+ }
+ const image=ok(prepareCity3CurrentEnvelope(bytes,result.bytes,top));
+ const cold=ok(parseCity3Envelope(image.bytes,top));
+ assert.equal(image.changed,true);assert.equal(cold.envelope.meta.generation,meta.generation+1);
+ assert.deepEqual(cold.layouts,result.layouts);assert.deepEqual(cold.envelope.state,next);
+ assert.equal(run().bytes,result.bytes);
+ refused(projectCity3CompactCareDayRolloverStep(x.source,result.bytes,top),'city3-care-step-scope');
+ refused(projectCity3CompactCareStep(x.source,JSON.stringify(old),top),'city3-care-step-scope');
+ refused(s.prepareCareStep(old),'city3-care-step-scope');refused(s.prepareCareBatch(old),'city3-care-step-scope');
+ assert.equal(s.state,old);assert.equal(s.meta,meta);assert.equal(ok(s.exportBound()).text,bytes);
+ assert.equal(x.f.storage.getItem('source'),source);assert.equal(x.f.storage.getItem('bound'),bytes);assert.equal(x.f.writes(),writes);
+ console.log('WORLD_B2C17_ROLLOVER '+JSON.stringify({before:at,after:next.clock.minutes,owners:3,compactReferenceMatches:2,localDayIndex:1,physicalWrites:0,sessionStillRefuses:true}));
 });

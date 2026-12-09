@@ -11,7 +11,7 @@ import {createSpatialGeometry,spatialPortal,spatialEdge,canEnterSpatialLot} from
 import {createPopulationDirectory} from '../population-directory.js';
 import {indexPopulationIdentities} from '../population-directory.js';
 import {MAX_PEOPLE,MAX_PAIRS} from '../social-graph.js';
-import {prepareCompactDraftResidenceLayout,qualifyCompactLocalAction,restoreIndependentCheckpointBytes,advanceCompactCareOwnerAtCityClock,beginDetachedCompactCareWorkset} from '../independent-migration-stage.js';
+import {prepareCompactDraftResidenceLayout,qualifyCompactLocalAction,restoreIndependentCheckpointBytes,advanceCompactCareOwnerAtCityClock,advanceCompactCareOwnerDayRolloverAtCityClock,beginDetachedCompactCareWorkset} from '../independent-migration-stage.js';
 import {advanceHouseholdRuntime} from '../household.js';
 import {snapshotIndependentHousehold} from '../resident-registry.js';
 import {captureNativeEffectOwner} from './native-effect-owner.js';
@@ -521,22 +521,30 @@ export function qualifyCity3CompactHomeAction(verified,request,target){
  * No general scheduler, NPC autonomy, player command or write capability.
  */
 export function projectCity3CompactCareStep(sourceBytes,previousStateBytes,topology,catalog=topology?.catalog){
+ return projectCity3CompactCareStepImpl(sourceBytes,previousStateBytes,topology,catalog,false);
+}
+/** B2c.17 qualification-only single day rollover. This deliberately does
+ * not change the existing session operations or finite same-day sequence. */
+export function projectCity3CompactCareDayRolloverStep(sourceBytes,previousStateBytes,topology,catalog=topology?.catalog){
+ return projectCity3CompactCareStepImpl(sourceBytes,previousStateBytes,topology,catalog,true);
+}
+function projectCity3CompactCareStepImpl(sourceBytes,previousStateBytes,topology,catalog,rollover){
  return guarded(()=>{
   need(catalog===topology?.catalog,'city3-care-step-catalog');
   const parsed=selected(sourceBytes,topology),previous=checkState(decode(previousStateBytes),parsed,catalog,topology);
   // Preserve the qualified strict one-step path as an independent
   // composition reference for the optimized fixed-length sequence.
   const {made,summary}=advanceCheckedCareStep(previous,topology,layouts=>
-   ok(projectCityOwnerLayouts(sourceBytes,previousStateBytes,layouts,topology,catalog)));
+   ok(projectCityOwnerLayouts(sourceBytes,previousStateBytes,layouts,topology,catalog)),null,rollover);
   return Object.freeze({ok:true,state:made.state,bytes:made.bytes,layouts:made.layouts,summary});
  });
 }
 
-function advanceCheckedCareStep(previous,topology,projectLayouts,working=null){
+function advanceCheckedCareStep(previous,topology,projectLayouts,working=null,rollover=false){
  const old=previous.state,ids=sorted(Object.keys(old.households)),hid=old.control.householdId;
  const before=old.clock.minutes,after=before+.3;
  need(!old.clock.paused&&ids.length>=2&&ids.length<=4&&
-  Math.floor(before/1440)===Math.floor(after/1440),'city3-care-step-scope');
+  (!rollover||working===null)&&Math.floor(before/1440)+(rollover?1:0)===Math.floor(after/1440),'city3-care-step-scope');
  const layout=previous.layouts[hid],s=layout.shared;
  const active=Object.keys(layout.people).filter(id=>layout.linksByResident[id]?.dwellingId===layout.activeDwellingId);
  const care=id=>['sofa','shower','toilet'].includes(id);
@@ -582,8 +590,11 @@ function advanceCheckedCareStep(previous,topology,projectLayouts,working=null){
    same(entry.layout,local,'city3-care-workset-predecessor');
    stepped=entry.workset.next(after,controlled.shared.sportsWorld);
    if(stepped.ok)entry.layout=stepped.layout;
-  }else stepped=advanceCompactCareOwnerAtCityClock(JSON.stringify({kind:'mob-independent-checkpoint',schema:local.schema,layout:local}),
-   {topology,address,after,sportsWorld:controlled.shared.sportsWorld});
+  }else{
+   const advance=rollover?advanceCompactCareOwnerDayRolloverAtCityClock:advanceCompactCareOwnerAtCityClock;
+   stepped=advance(JSON.stringify({kind:'mob-independent-checkpoint',schema:local.schema,layout:local}),
+    {topology,address,after,sportsWorld:controlled.shared.sportsWorld});
+  }
   need(stepped.ok,'city3-care-step-'+(stepped.reason??'neighbor-unqualified'));
   same(stepped.layout.clock,controlled.clock,'city3-care-step-clock');
   layouts[id]=stepped.layout;counts[id]=stepped.eventCount;
