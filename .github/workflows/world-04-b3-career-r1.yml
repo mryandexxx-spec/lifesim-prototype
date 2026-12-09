@@ -1,0 +1,79 @@
+name: WORLD-04 B3.1 R1 protected native career qualification
+on:
+  push:
+    branches: [diagnostic/world-04-b3-career-r1]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '0b06b6e1c23e6e643d3f8d5b912d4e8cb6321026'
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Exact candidate identity and native scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '0b06b6e1c23e6e643d3f8d5b912d4e8cb6321026'
+          test "$(git rev-parse 'HEAD^{tree}')" = '46454bad542331e2ce77f68a31013cbcdf0403c8'
+          test "$(git rev-parse HEAD^)" = 'd231d480c6725101d5499d771fbf05212f938f03'
+          test "$(node --version)" = v22.23.5
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git diff-tree --no-commit-id --name-only -r HEAD > "$RUNNER_TEMP/changed.txt"
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          assert.deepEqual(fs.readFileSync(process.env.RUNNER_TEMP+'/changed.txt','utf8').trim().split('\n').sort(),[
+            'src/career-work.js','src/household-clock.js','tests/world-04-b3-career-policy.test.js']);
+          JS
+          node scripts/ci-guard.mjs
+          node --check src/career-work.js
+          node --check src/household-clock.js
+          node --check tests/world-04-b3-career-policy.test.js
+      - name: Install existing locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Exact native policy and affected regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const files=[['tests/world-04-b3-career-policy.test.js',8],['tests/w3c-discipline.test.js',13],
+            ['tests/w1b3b1-career-growth.test.js',8],['tests/career-save-inverse.test.js',2],
+            ['tests/cas-01-6-careers.test.js',11],['tests/world-02-b2-phases.test.js',8]];
+          const selected=[];
+          for(const [path,count] of files){
+            const source=fs.readFileSync(path,'utf8'),names=Array.from(source.matchAll(/^test\('([^']+)',/gm),m=>m[1]);
+            assert.equal(names.length,count,path);selected.push(...names);
+          }
+          assert.equal(selected.length,50);assert.equal(new Set(selected).size,50);
+          fs.writeFileSync(process.env.RUNNER_TEMP+'/world-b3-plan.json',JSON.stringify({files,selected}));
+          console.log('WORLD_B3_R1_PLAN '+JSON.stringify({files,total:50}));
+          JS
+          timeout 160s node --test --test-reporter=tap tests/world-04-b3-career-policy.test.js tests/w3c-discipline.test.js tests/w1b3b1-career-growth.test.js tests/career-save-inverse.test.js tests/cas-01-6-careers.test.js tests/world-02-b2-phases.test.js | tee "$RUNNER_TEMP/world-b3.tap"
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const plan=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+'/world-b3-plan.json','utf8'));
+          const tap=fs.readFileSync(process.env.RUNNER_TEMP+'/world-b3.tap','utf8');
+          const passed=Array.from(tap.matchAll(/^ok \d+ - (.+)$/gm),m=>m[1]);
+          assert.deepEqual(passed.sort(),[...plan.selected].sort());
+          for(const [name,count] of [['tests',50],['pass',50],['fail',0],['cancelled',0],['skipped',0],['todo',0]])
+            assert.match(tap,new RegExp('^# '+name+' '+count+'$','m'));
+          const receipt=tap.match(/^# WORLD_B3_PROTECTED_PAY (.+)$/m);assert.ok(receipt);
+          assert.deepEqual(JSON.parse(receipt[1]),{missedShifts:6,pendingRetained:true,workedShifts:1,salaries:1,replaySalaries:0,strictColdMatches:2,ambientRandomCalls:0});
+          console.log('WORLD_B3_R1_RECEIPT '+JSON.stringify({passed:passed.length,failed:0,skipped:0,policyCases:8,regressionCases:42}));
+          JS
+      - name: Clean exact candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(git status --porcelain --untracked-files=all)"
