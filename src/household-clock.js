@@ -40,6 +40,13 @@ function careerTime(root,before,after,work){
 // at each completed match as before. No waiting or remote actor is admitted.
 export function settleHouseholdSportsTime(root,before,minutes,watching,ids=null){
  const completed=advanceSportsWorld(root);
+ applyHouseholdSportsResults(root,before,minutes,watching,completed,ids);
+}
+/** Local native reactions to this transaction's ordered completion packet.
+ * The caller owns the common post-advance league and sampled watch interval.
+ * This helper neither advances time nor grants owner/write/replay authority.
+ */
+export function applyHouseholdSportsResults(root,before,minutes,watching,completed,ids=null){
  if(!completed.length)return;
  const fixtures=new Map(sportsFixtures(root.sportsWorld).map(m=>[m.id,m]));
  for(const matchId of completed){
