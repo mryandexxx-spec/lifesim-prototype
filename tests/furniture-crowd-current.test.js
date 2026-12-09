@@ -2,9 +2,37 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {crowdFixture,advanceCrowdFixture} from './furniture-crowd-fixture.mjs';
 import {getActor} from '../src/household.js';
-import {upgradeIndependentCheckpointForTravel} from '../src/independent-migration-stage.js';
+import {upgradeIndependentCheckpointForTravel,prepareIndependentCheckpointWrite,restoreIndependentCheckpointBytes} from '../src/independent-migration-stage.js';
+import {advanceHouseholdRuntime} from '../src/household.js';
+import {snapshotIndependentHousehold} from '../src/resident-registry.js';
+import {setIndependentHouseholdControls} from '../src/resident-activity-runtime.js';
 import {createNeighborhoodTopology} from '../src/city/neighborhood-content.js';
 import {outsidePeersClearForHome} from '../src/city/spatial-runtime.js';
+for(const spatial of [false,true])for(const moves of [false,true])test('current crowd shared match retains native owner and progress through running save, pause and reload: '+spatial+'/'+moves,()=>{
+ const f=crowdFixture(moves),geometry=spatial?createNeighborhoodTopology().spatial:null;
+ if(spatial){const u=upgradeIndependentCheckpointForTravel(f.session.root,geometry);assert.ok(u.ok,u.reason);f.session={root:u.root};}
+ const r=advanceCrowdFixture(f);assert.ok(r.using);let root=r.root;
+ // Arrival itself has no watch progress. The next real tick exposed the
+ // wrong legacy-vs-addressed restore authority in the original implementation.
+ advanceHouseholdRuntime(root,.3);const active=structuredClone(root.sportsSharedWatch.active);
+ assert.ok(active);assert.equal(active.pairIds,undefined,'the legacy pair retains its existing schema');
+ assert.equal(root.socialAction,null);assert.equal(root.additionalSocial.phase,'using');
+ const roundtrip=()=>{
+  const proposal=prepareIndependentCheckpointWrite(root);assert.ok(proposal.ok,proposal.reason);
+  const restored=restoreIndependentCheckpointBytes(proposal.bytes,{spatial:geometry});assert.ok(restored.ok,restored.reason);
+  assert.deepEqual(snapshotIndependentHousehold(restored.root),snapshotIndependentHousehold(root));return restored.root;
+ };
+ root=roundtrip();assert.deepEqual(root.sportsSharedWatch.active,active);
+ setIndependentHouseholdControls(root,{paused:true});root=roundtrip();
+ const paused=snapshotIndependentHousehold(root);advanceHouseholdRuntime(root,8);
+ assert.deepEqual(snapshotIndependentHousehold(root),paused,'paused runtime accrues no clock, needs, queue, finance or watch changes');
+ const credits=root.shop.credits,receipts=structuredClone(root.financialHistory);
+ setIndependentHouseholdControls(root,{paused:false});
+ for(let i=0;i<60;i++)advanceHouseholdRuntime(root,.3);
+ assert.equal(root.sportsSharedWatch.memories.length,1,'resume yields one ordinary bounded match memory');
+ assert.equal(root.shop.credits,credits);assert.deepEqual(root.financialHistory,receipts);
+ root=roundtrip();assert.equal(root.sportsSharedWatch.memories.length,1,'reload never duplicates the match receipt');
+});
 for(const spatial of [false,true])for(const moves of [false,true])test('current native counterpart of historical crowd: '+(spatial?'city2':'city1')+' blocker '+(moves?'walks away':'stays'),()=>{
  const f=crowdFixture(moves),positions=Object.fromEntries(f.ids.map(id=>[id,{...getActor(f.root,id).position}]));
  if(spatial){
