@@ -1282,3 +1282,88 @@ test('WORLD-04 B2c.10 quota, stale predecessor and uncertain physical write keep
  refused(y.session.commitCareStep(token.preview),'stale-predecessor');
  assert.equal(y.storage.boundWrites(),0);assert.equal(y.storage.pair().bound,expected.bytes);
 });
+
+test('WORLD-04 B2c.11 three exact care steps equal serial commits with one durable write and one generation',async t=>{
+ const f=await careStepSessionFixture(t),serial=await f.openFixture(f.start.bytes),batch=await f.openFixture(f.start.bytes);
+ const startGeneration=f.start.parsed.envelope.meta.generation,old=batch.session.state;
+ const now=performance.now(),events={};
+ for(let i=0;i<3;i++){
+  const p=ok(serial.session.prepareCareStep(serial.session.state));
+  const result=ok(serial.session.commitCareStep(p.preview));assert.equal(result.summary.steps,1);
+  for(const [owner,count] of Object.entries(result.summary.eventCounts))events[owner]=(events[owner]??0)+count;
+ }
+ const serialMs=performance.now()-now;
+ refused(batch.session.prepareCareBatch(copy(old)),'stale-city3-state');
+ refused(batch.session.prepareCareBatch(old,3),'city3-care-step-request');
+ const begin=performance.now(),p=ok(batch.session.prepareCareBatch(old));
+ assert.equal(p.summary.steps,3);assert.equal(p.summary.owners,2);assert.deepEqual(p.summary.eventCounts,events);
+ assert.equal(p.bytes,undefined);assert.equal(p.layouts,undefined);assert.equal(batch.session.state,old);
+ assert.equal(batch.storage.boundWrites(),0);assert.equal(batch.storage.pair().bound,f.start.bytes);
+ refused(batch.session.commitCareStep(p.preview),'invalid-city3-command-preview');
+ assert.equal(batch.session.cancelCareStep(p.preview),false);
+ refused(batch.session.commitCareBatch({...p.preview}),'invalid-city3-command-preview');
+ let nested;
+ batch.storage.onWrite(()=>{nested=batch.session.prepareCareBatch(old);});
+ const committed=ok(batch.session.commitCareBatch(p.preview)),batchMs=performance.now()-begin;
+ refused(nested,'city3-session-busy');assert.equal(committed.summary.steps,3);
+ assert.equal(batch.storage.boundWrites(),1);assert.equal(serial.storage.boundWrites(),3);
+ assert.equal(batch.storage.sourceWrites(),0);assert.equal(serial.storage.sourceWrites(),0);
+ assert.equal(batch.session.meta.generation,startGeneration+1);
+ assert.equal(serial.session.meta.generation,startGeneration+3);
+ assert.deepEqual(batch.session.state,serial.session.state);
+ assert.equal(batch.session.state.clock.minutes,old.clock.minutes+.3+.3+.3);
+ const a=ok(parseCity3Envelope(batch.storage.pair().bound,top)),b=ok(parseCity3Envelope(serial.storage.pair().bound,top));
+ assert.deepEqual(a.layouts,b.layouts);assert.equal(a.source,b.source);
+ assert.equal(batch.storage.pair().source,f.x.f.original);
+ refused(batch.session.commitCareBatch(p.preview),'invalid-city3-command-preview');
+ refused(batch.session.prepareCareBatch(old),'stale-city3-state');
+ const size=x=>x.storage.calls.filter(c=>c.key===BOUND_KEY).reduce((n,c)=>n+Buffer.byteLength(c.value,'utf8'),0);
+ const serialBytes=size(serial),batchBytes=size(batch);assert.ok(batchBytes<serialBytes);
+ console.log('WORLD_B2C11_BATCH '+JSON.stringify({steps:3,serialWrites:3,batchWrites:1,serialBytes,batchBytes,serialMs,batchMs}));
+ assert.equal(batch.session.retire(),true);
+ const cold=batch.open();assert.equal(cold.status,'ready',cold.reason);
+ assert.deepEqual(cold.state,serial.session.state);assert.equal(cold.meta.generation,startGeneration+1);
+ assert.equal(batch.storage.boundWrites(),1);
+});
+test('WORLD-04 B2c.11 batch pause, refusal, cancellation and write faults preserve transaction boundaries',async t=>{
+ const f=await careStepSessionFixture(t),paused=copy(f.layouts);
+ for(const l of Object.values(paused)){
+  l.clock.paused=true;
+  for(const [person,link] of Object.entries(l.linksByResident))
+   if(link.dwellingId===l.activeDwellingId)l.runtimeClockByResident[person].paused=true;
+ }
+ const stop=f.build(paused),x=await f.openFixture(stop.bytes),old=x.session.state,meta=x.session.meta;
+ const noOp=ok(x.session.prepareCareBatch(old));
+ assert.equal(noOp.changed,false);assert.equal(noOp.preview,null);assert.equal(noOp.summary.steps,0);
+ assert.equal(x.session.state,old);assert.equal(x.session.meta,meta);assert.equal(x.storage.boundWrites(),0);
+ assert.equal(x.storage.pair().bound,stop.bytes);
+ const unsupported=copy(f.layouts),neighbor=unsupported[f.req.householdId];
+ neighbor.people[f.req.residentId].actor.action=null;neighbor.autonomyEnabled=true;
+ neighbor.people[f.req.residentId].actor.autonomy.enabled=true;
+ const bad=f.build(unsupported),y=await f.openFixture(bad.bytes),before=y.session.state;
+ refused(y.session.prepareCareBatch(before),'city3-care-step-checkpoint-compact-step-scope');
+ assert.equal(y.session.state,before);assert.equal(y.storage.boundWrites(),0);assert.equal(y.storage.pair().bound,bad.bytes);
+ const z=await f.openFixture(f.start.bytes),s=z.session,initial=s.state;
+ const cancelled=ok(s.prepareCareBatch(initial));assert.equal(s.cancelCareBatch(cancelled.preview),true);
+ refused(s.commitCareBatch(cancelled.preview),'invalid-city3-command-preview');assert.equal(z.storage.boundWrites(),0);
+ const prepared=ok(s.prepareCareBatch(initial));z.storage.arm('quota');
+ const quota=s.commitCareBatch(prepared.preview);refused(quota,'quota');assert.equal(quota.writeState,'unchanged');
+ assert.equal(s.state,initial);assert.equal(s.verify(),true);assert.equal(z.storage.pair().bound,f.start.bytes);
+ refused(s.commitCareBatch(prepared.preview),'invalid-city3-command-preview');
+ z.storage.arm('after-throw');
+ const fresh=ok(s.prepareCareBatch(initial)),failure=s.commitCareBatch(fresh.preview);
+ refused(failure,'uncertain-write');assert.equal(failure.writeState,'uncertain');
+ assert.equal(s.state,initial);assert.equal(s.locked,true);assert.equal(z.storage.boundWrites(),1);assert.equal(z.storage.sourceWrites(),0);
+ const actual=z.storage.pair().bound,parsed=ok(parseCity3Envelope(actual,top));
+ assert.equal(parsed.envelope.meta.generation,f.start.parsed.envelope.meta.generation+1);
+ assert.equal(parsed.envelope.state.clock.minutes,initial.clock.minutes+.3+.3+.3);
+ const inspected=ok(captureCity3Recovery(z.storage,{...z.options,witness:failure.witness}));
+ assert.equal(ok(exportRecoveryBranch(inspected.capture,'bound-0')).text,actual);
+ assert.ok(inspected.summary.branches.filter(b=>b.format==='city3-current').length>=2);
+ const receipt=ok(recordRecoveryExport(inspected.capture)).receipt;
+ const recovery=ok(previewCity3RecoveryRestore(z.storage,{...z.options,exportReceipt:receipt,branchId:'bound-0'})).preview;
+ refused(commitCity3RecoveryRestore(recovery),'export-confirmation-required');
+ ok(commitCity3RecoveryRestore(recovery,{savedExportConfirmed:true}));
+ const cold=z.open();assert.equal(cold.status,'ready',cold.reason);
+ assert.deepEqual(cold.state,parsed.envelope.state);assert.equal(z.storage.pair().source,f.x.f.original);
+});

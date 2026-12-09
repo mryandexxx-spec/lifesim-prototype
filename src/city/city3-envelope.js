@@ -242,3 +242,34 @@ export function prepareCity3CompactCareStep(previousBytes,topology,catalog=topol
   return Object.freeze({...next,summary:built.summary});
  });
 }
+
+
+/** B2c.11: fixed, small qualification batch, not a coarse tick. Every
+ * intermediate state passes the existing exact projector and continuation
+ * guards; only the outer durable image is encoded once. Failure at ANY
+ * intermediate step discards the entire detached proposal. No timer, caller
+ * duration, or new write authority. One generation denotes one transaction.
+ */
+export const CITY3_CARE_BATCH_STEPS=3;
+export function prepareCity3CompactCareBatch(previousBytes,topology,catalog=topology?.catalog){
+ return guarded(()=>{
+  const previous=readAny(previousBytes,topology,catalog),old=previous.envelope;
+  if(old.state.clock.paused)return Object.freeze({ok:true,changed:false,bytes:previousBytes,parsed:previous,
+   summary:Object.freeze({qualificationOnly:true,steps:0})});
+  let state=old.state,built=null;
+  const counts={};
+  for(let i=0;i<CITY3_CARE_BATCH_STEPS;i++){
+   built=checked(projectCity3CompactCareStep(old.recovery.bytes,JSON.stringify(state),topology,catalog));
+   fixedContinuation(state,built.state);
+   need(built.summary.steps===1&&built.state.clock.minutes===state.clock.minutes+.3,'city3-care-batch-step');
+   for(const [hid,count] of Object.entries(built.summary.eventCounts))counts[hid]=(counts[hid]??0)+count;
+   state=built.state;
+  }
+  const next=checked(prepareCity3CurrentEnvelope(previousBytes,built.bytes,topology,catalog));
+  need(next.changed,'city3-care-batch-unchanged');
+  same(next.parsed.layouts,built.layouts,'city3-care-batch-native-inverse');
+  need(next.parsed.envelope.recovery.bytes===old.recovery.bytes,'city3-recovery-bytes');
+  return Object.freeze({...next,summary:freeze({qualificationOnly:true,steps:CITY3_CARE_BATCH_STEPS,
+   owners:Object.keys(state.households).length,minutes:state.clock.minutes-old.state.clock.minutes,eventCounts:counts})});
+ });
+}
