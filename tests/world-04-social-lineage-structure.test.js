@@ -28,6 +28,8 @@ function issue(owner,seed,type='gift.accepted'){
 before(async()=>{
  const hooks={after:fn=>after(fn)};
  f=await citySocialLineageFixture(hooks,{originCounter:100});
+ assert.equal(JSON.parse(f.source).socialGraph.nextSeq,1);
+ assert.equal(JSON.parse(f.selected).state.systems.socialGraph.nextSeq,100);
  report.fixtures.push({kind:'GENUINE_RESIDENCE_SYNTHETIC_ORIGIN_COUNTER_100',source:f.source,selected:f.selected,predecessor:f.predecessor,state:f.cityState,owners:f.owners});save();
  const initial=await initialLineageSource(hooks);initialSource=initial.selected;
  report.fixtures.push({kind:'GENUINE_ZERO_CAS_CITY2_INITIAL_ORIGIN',...initial});save();

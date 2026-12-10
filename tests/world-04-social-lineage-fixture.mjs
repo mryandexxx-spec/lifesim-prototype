@@ -32,7 +32,7 @@ export async function initialLineageSource(t){
 }
 
 // Genuine profile/migration/residence commands, ZERO simulation ticks.
-// Optional originCounter is explicitly synthetic allocator-only input metadata.
+// Optional originCounter is explicitly synthetic selected-City2 allocator metadata.
 // It does not add receipts/proofs, alter poses/needs or claim evicted history.
 export async function citySocialLineageFixture(t,{originCounter=1}={}){
  let root=loadHousehold(copy(newHousehold('2026-11-23')));
@@ -47,10 +47,9 @@ export async function citySocialLineageFixture(t,{originCounter=1}={}){
   root=created.root;ids.push(created.id);
  }
  assert.deepEqual(ids,['resident_3','resident_4','resident_5','resident_6','resident_7']);
- // Disclosed synthetic pre-ingress allocator-only metadata, never a claim
- // that omitted events occurred. Every profile/residence still uses native APIs.
+ // Disclosed synthetic allocator-only metadata, never a claim that omitted
+ // events occurred. The immutable V1 source intentionally stays at1.
  assert.ok(Number.isSafeInteger(originCounter)&&originCounter>=1&&originCounter<=1e9);
- root.socialGraph.nextSeq=originCounter;
  const original=JSON.stringify(root),storage=memory({source:original,bound:null});
  const grant=await acquireSaveLease(lockProvider(),BOUND_KEY);assert.equal(grant.status,'held');
  const lease=grant.lease;t.after(()=>releaseSaveLease(lease));
@@ -59,6 +58,10 @@ export async function citySocialLineageFixture(t,{originCounter=1}={}){
  const capture=ok(captureCityMigration(storage,{...options,expectedRuntimeRoot:native.root}));
  ok(commitCityMigration(ok(prepareCityMigration(capture.capture)).proposal,{expectedRuntimeRoot:native.root}));
  const city2=openIndependentStorageSession(storage,SOURCE_KEY,BOUND_KEY,options);assert.equal(city2.status,'ready',city2.reason);
+ if(originCounter!==1){
+  city2.root.socialGraph.nextSeq=originCounter;
+  ok(city2.write());
+ }
  const selected=storage.pair().bound;
  ok(commitCity3InitialMigration(ok(prepareCity3InitialMigration(ok(city2.captureCity3InitialMigration()).capture)).proposal,{expectedRuntimeRoot:city2.root}));
  const session=openCity3StorageSession(storage,options);assert.equal(session.status,'ready',session.reason);
