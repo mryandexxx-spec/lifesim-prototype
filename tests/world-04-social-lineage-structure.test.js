@@ -7,6 +7,7 @@ import {prepareCity3CurrentEnvelope,parseCity3Envelope} from '../src/city/city3-
 import {assertNativeSocialOriginFloor} from '../src/city/social-lineage.js';
 import {newSocialGraph,applySocialEvent,restoreSocialGraph,setLifeStage} from '../src/social-graph.js';
 import {snapshotIndependentHousehold} from '../src/resident-registry.js';
+import {queueAddressedSocial} from '../src/resident-social-runtime.js';
 import {citySocialLineageFixture,initialLineageSource,nativeSocialOracle,copy,ok,raw,hash,topology} from './world-04-social-lineage-fixture.mjs';
 
 // Structural policy only. Graph issues below are actual native graph API
@@ -19,7 +20,7 @@ const project=layouts=>projectCityOwnerLayouts(f.selected,bytes(),layouts,topolo
 const qualify=state=>qualifyCity3OrdinarySocialPredecessor(f.selected,JSON.stringify(state),topology);
 function issue(owner,seed,type='gift.accepted'){
  const root=nativeSocialOracle(owner);root.socialGraph.nextSeq=seed;
- const receipt=applySocialEvent(root.socialGraph,{actorId:owner.ids[0],targetId:owner.ids[1],type,at:root.minutes});
+ const receipt=applySocialEvent(root.socialGraph,{actorId:owner.ids[0],targetId:owner.ids[1],type,at:root.minutes,token:'cas-social:1'});
  assert.ok(receipt);assert.ok(++report.graphIssues<=12);
  const layout=snapshotIndependentHousehold(root);
  assert.deepEqual(ok(validateCompactOwnerCheckpointBytes(raw(layout),{topology,address:owner.address})).layout,layout);
@@ -109,7 +110,11 @@ test('WORLD-04 L1b S native social reference names and local task numbers are se
  const ids=['seq','causeSeq','lastSeq'],g=newSocialGraph(ids);for(const id of ids)setLifeStage(g,id,'adult');g.nextSeq=100;
  assert.ok(applySocialEvent(g,{actorId:ids[0],targetId:ids[1],type:'talk',at:480}));assert.ok(++report.graphIssues<=12);
  assert.deepEqual(restoreSocialGraph(copy(g),ids,null,{now:480,allowed:ids}),g);
- const layout={shared:{socialGraph:g,actionQueues:{nextSeq:1,byResident:{seq:[{seq:1,type:'social'}]}},additionalSocial:{seq:1}}};
- assertNativeSocialOriginFloor(layout,100);
- report.cases.push({label:'native-reference-name-and-local-token',graph:g});save();
+ assertNativeSocialOriginFloor({shared:{socialGraph:g}},100);
+ const owner=f.owners[0],root=nativeSocialOracle(owner);root.socialGraph.nextSeq=100;
+ const task=queueAddressedSocial(root,...owner.ids,'talk');assert.equal(task.seq,1);
+ const queued=snapshotIndependentHousehold(root);
+ assert.deepEqual(ok(validateCompactOwnerCheckpointBytes(raw(queued),{topology,address:owner.address})).layout,queued);
+ assertNativeSocialOriginFloor(queued,100);
+ report.cases.push({label:'native-reference-name-and-local-token',graph:g,queued});save();
 });
