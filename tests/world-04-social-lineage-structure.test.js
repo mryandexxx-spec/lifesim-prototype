@@ -14,6 +14,7 @@ import {citySocialLineageFixture,initialLineageSource,nativeSocialOracle,copy,ok
 // outputs; they do NOT claim physical conversation or native LS callbacks.
 const report={qualification:'STRUCTURAL_SOCIAL_LINEAGE_BANK_S1_ONLY',nativeTicks:0,graphIssues:0,fixtures:[],cases:[]};
 const save=()=>{if(process.env.WORLD_L1B_S_RECEIPTS)writeFileSync(process.env.WORLD_L1B_S_RECEIPTS,JSON.stringify(report,null,2));};
+const INPUT_SEAL={"highSourceHash":"489351ca257d687d812d4524d945ffd0555de9427dcf31149176222658c5c4eb","highCityStateHash":"d9c4f2872c4f5d31a2548e76d2cfd3d960ad9cea5119f3cedd11cef18ee46d23","owners":[{"lotId":"sage-cottage","inputHash":"379c9c5079b4e9502e8e91e425033096fe9938001e249519ff0563e9bbdbba7b"},{"lotId":"birch-court","inputHash":"b0616ad58b0f4ce86aad73e7a968260edc5cabe886b2b7a1c87adaf6d1314290"}],"initialSourceHash":"57fe04ba8ee321442b9fe81e39ddef168250480bd692e3b7c515c516acae7014","initialCityStateHash":"2ff05674eaf10151c3f5f78e3f4036eb85d4d0378b7511b963d628930181ec00"};
 let f,initialSource;
 const bytes=()=>JSON.stringify(f.cityState);
 const project=layouts=>projectCityOwnerLayouts(f.selected,bytes(),layouts,topology);
@@ -29,11 +30,19 @@ function issue(owner,seed,type='gift.accepted'){
 before(async()=>{
  const hooks={after:fn=>after(fn)};
  f=await citySocialLineageFixture(hooks,{originCounter:100});
- assert.equal(JSON.parse(f.source).socialGraph.nextSeq,1);
- assert.equal(JSON.parse(f.selected).state.systems.socialGraph.nextSeq,100);
  report.fixtures.push({kind:'GENUINE_RESIDENCE_SYNTHETIC_ORIGIN_COUNTER_100',source:f.source,selected:f.selected,predecessor:f.predecessor,state:f.cityState,owners:f.owners});save();
  const initial=await initialLineageSource(hooks);initialSource=initial.selected;
  report.fixtures.push({kind:'GENUINE_ZERO_CAS_CITY2_INITIAL_ORIGIN',...initial});save();
+ const current=JSON.parse(f.predecessor),selected=JSON.parse(f.selected),plain=JSON.parse(initial.selected);
+ // Capture all actual inputs and fresh migration identities BEFORE any seal
+ // assertion or graph issuance; envelope nonces are never normalized/pinned.
+ report.inputSeal={highSourceHash:hash(f.source),highCityStateHash:hash(current.state),owners:f.owners.map(o=>({lotId:o.address.lotId,inputHash:o.inputHash})),initialSourceHash:hash(initial.source),initialCityStateHash:hash(plain.state)};
+ report.metadata={current:current.meta,selected:selected.meta,plain:plain.meta};save();
+ assert.deepEqual(report.inputSeal,INPUT_SEAL);
+ assert.equal(current.meta.lineageId,selected.meta.lineageId);assert.equal(current.meta.epoch,selected.meta.epoch);
+ assert.equal(current.meta.generation,7);assert.equal(selected.meta.generation,2);assert.equal(plain.meta.generation,1);
+ assert.equal(JSON.parse(f.source).socialGraph.nextSeq,1);assert.equal(selected.state.systems.socialGraph.nextSeq,100);
+ assert.equal(plain.state.systems.socialGraph.nextSeq,1);
 });
 after(()=>{f?.unchanged();save();});
 
