@@ -1,0 +1,147 @@
+name: WORLD-04 corrected transport contract and browser qualification
+on:
+  push:
+    branches: [diagnostic/world-04-manual-owner-test-r1]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'daae61f9910c688893cd94318d99c83bce618ab0'
+          fetch-depth: 24
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Exact candidate identity and source contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'daae61f9910c688893cd94318d99c83bce618ab0'
+          test "$(git rev-parse 'HEAD^{tree}')" = '3ba60b71029e7273f6ffb1613e11b355d4497777'
+          test "$(git rev-parse HEAD^)" = 'c087fec3aa0f9f9cd171584b333d8c7145b2e731'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git merge-base --is-ancestor 5fda55124eca0d082f60afa6078d8586b0f8d2d4 HEAD
+          test "$(node --version)" = v22.23.5
+          test "$(git rev-parse HEAD:src)" = 0a1cc9471633d866a3b68d829cd0569eecf02dfb
+          node scripts/ci-guard.mjs
+          node --check src/construction.js
+          node --check src/navigation.js
+          node --check src/independent-migration-stage.js
+          node --check src/resident-activity-runtime.js
+          node --check src/city/city3-owner-state.js
+          node --check src/city/persistence-session.js
+          node --check tests/construction-segment-navigation.test.js
+          node --check tests/world-04-compact-manual.test.js
+          node --check tests/world-04-compact-recovery.test.js
+          node --check tests/world-04-compact-manual-fixture.mjs
+      - name: Install existing locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Single changed native transport and durable floor discriminator
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 30s node --test --test-concurrency=1 --test-reporter=tap --test-name-pattern='^WORLD-04 B2c\.8 active compact transport refuses unsupported intents and corrupt native physical state$' tests/world-04-b1-owner-state.test.js | tee "$RUNNER_TEMP/qualification.tap"
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const name='WORLD-04 B2c.8 active compact transport refuses unsupported intents and corrupt native physical state';
+          const tap=fs.readFileSync(process.env.RUNNER_TEMP+'/qualification.tap','utf8');
+          const passed=Array.from(tap.matchAll(/^(ok|not ok) \d+ - (.+)$/gm),m=>{assert.equal(m[1],'ok');return m[2];});
+          assert.deepEqual(passed,[name]);
+          for(const key of ['fail','cancelled','skipped','todo'])assert.match(tap,new RegExp('^# '+key+' 0$','m'));
+          const negatives=Array.from(tap.matchAll(/^# WORLD_B2C8_REFUSAL (.+)$/gm),m=>JSON.parse(m[1]));
+          assert.equal(negatives.length,10);assert.ok(negatives.every(r=>r.validation.ok===false&&r.partition.ok===false));
+          const tv=negatives.find(r=>r.name==='unsupported-tv-domain');
+          assert.equal(tv.validation.reason,'checkpoint-compact-manual-scope');assert.equal(tv.partition.reason,tv.validation.reason);
+          console.log('WORLD_MANUAL_CORRECTED_TEST_RECEIPT '+JSON.stringify({code:'daae61f9910c688893cd94318d99c83bce618ab0',nativeSourceTree:'0a1cc9471633d866a3b68d829cd0569eecf02dfb',namedTests:1,negativeRows:10,prior158NotReplayed:true}));
+          JS
+          test -z "$(git status --porcelain --untracked-files=all)"
+      - name: Preserve corrected native contract artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: world-manual-corrected-test
+          path: ${{ runner.temp }}/qualification.tap
+          if-no-files-found: warn
+  mobile-smoke:
+    needs: qualify
+    timeout-minutes: 7
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      WORLD02_C_CORPUS_DIR: ${{ github.workspace }}/.world02-c-corpus
+      WORLD02_C_CORPUS_SHA256: '43ec445b67e7a78ec3dc0ae2e94794f39fdef888843d3af366259470d5537ede'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'daae61f9910c688893cd94318d99c83bce618ab0'
+          fetch-depth: 24
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Exact production source and preserved public smoke input
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          test "$(git rev-parse HEAD)" = 'daae61f9910c688893cd94318d99c83bce618ab0'
+          test "$(git rev-parse 'HEAD^{tree}')" = '3ba60b71029e7273f6ffb1613e11b355d4497777'
+          test "$(git rev-parse HEAD^)" = 'c087fec3aa0f9f9cd171584b333d8c7145b2e731'
+          git merge-base --is-ancestor 5fda55124eca0d082f60afa6078d8586b0f8d2d4 HEAD
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(node --version)" = v22.23.5
+          node scripts/ci-guard.mjs
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48404911306
+          name: world-02-c-corpus-1af0ccc6530c3f49205b31ca62484bcf2bc402ac-43ec445b67e7a78ec3dc0ae2e94794f39fdef888843d3af366259470d5537ede-a1
+          path: .world02-c-corpus
+      - name: Verify original immutable bytes without regeneration
+        run: |
+          set -euo pipefail
+          node scripts/world-02-c-prepare.mjs --verify --out .world02-c-corpus
+          chmod -R a-w .world02-c-corpus
+      - name: Prepare existing PlayCanvas browser runtime
+        run: |
+          set -euo pipefail
+          python3 scripts/stage-furniture-a2.py
+          timeout 120s npm ci --ignore-scripts --no-audit --no-fund
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
+          mkdir -p vendor
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
+          python3 -m http.server 8765 --bind 127.0.0.1 >"$RUNNER_TEMP/world-manual-http.log" 2>&1 &
+          sleep 3
+      - name: Existing real PlayCanvas boot touch HUD save reload and native-refusal smoke
+        run: |
+          set -euo pipefail
+          timeout --kill-after=5s 60s node tests/ci-lean-browser-smoke.mjs
+          git diff --exit-code -- src tests scripts .agents package.json package-lock.json
+      - name: Preserve actual browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: world-manual-mobile-smoke
+          path: |
+            artifacts/ci-boot/
+            ${{ runner.temp }}/world-manual-http.log
+          if-no-files-found: warn
