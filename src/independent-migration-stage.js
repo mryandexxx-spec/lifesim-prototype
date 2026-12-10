@@ -9,7 +9,7 @@ import {projectEconomyIntent,adoptEconomyIntent} from './city/economy-owner.js';
 import {inspectV1Save} from './qsk-09-save-safety.js';
 import {loadHousehold,newHousehold,setHouseholdAutonomy,advanceHouseholdRuntime} from './household.js';
 import {detachLoadedV1Household,reassembleLoadedV1Household,createIndependentSoloHousehold,createDetachedHouseholdIndex,savedResidentActor,snapshotIndependentHousehold,isIndependentIntegratedHousehold} from './resident-registry.js';
-import {residentIdsForSimulation,cancelAdditionalResidentAction,extraRouteTravelBudget,residentCollisionFree,enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions,ordinaryPersonalStopAllowed,ordinaryPersonalStopRelease,applyOrdinaryPersonalStop,playerPoolStopAllowed,applyPlayerPoolStop,dispatchAdditionalResidentQueues,tickAdditionalResidents,tickDetachedCompactCareAtClock,tickDetachedCompactCareerAtClock,tickDetachedCompactCareerDayRolloverAtClock,tickDetachedCompactCareDayRolloverAtClock,tickIndependentSoloHousehold} from './resident-activity-runtime.js';
+import {residentIdsForSimulation,cancelAdditionalResidentAction,extraRouteTravelBudget,residentCollisionFree,residentSegmentClear,enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions,ordinaryPersonalStopAllowed,ordinaryPersonalStopRelease,applyOrdinaryPersonalStop,playerPoolStopAllowed,applyPlayerPoolStop,dispatchAdditionalResidentQueues,tickAdditionalResidents,tickDetachedCompactCareAtClock,tickDetachedCompactCareerAtClock,tickDetachedCompactCareerDayRolloverAtClock,tickDetachedCompactCareDayRolloverAtClock,tickIndependentSoloHousehold} from './resident-activity-runtime.js';
 import {sanitizeQueueCommand,retryBlockedAction,newActionQueues,restoreActionQueues,prepareQueueEdit,blockedActions,upgradeActionQueuesForTravel,restoreTravelActionQueues,enqueueAction} from './action-queue.js';
 import {spatialContext,residentAtHome} from './city/spatial-context.js';
 import {enqueueNativeTravel,cancelNativeTravel,parkAwayHomeHead,applyNativeTravelHandoff} from './city/spatial-runtime.js';
@@ -18,7 +18,7 @@ import {newTravelGroups} from './city/travel-groups.js';
 import {activeResidentActor} from './resident-registry.js';
 import {socialCommandBlockedByWork} from './career-work.js';
 import {captureLocalCommandOwner,localSpecialStopKind,localSpecialStopTarget,applyLocalSpecialStop} from './city/command-owner.js';
-import {restoreIndependentOrdinarySocial,restoreIndependentSavedSocial} from './resident-social-runtime.js';
+import {restoreIndependentOrdinarySocial,restoreIndependentSavedSocial,queueAddressedSocial,cancelAddressedSocial} from './resident-social-runtime.js';
 import {newPhoneCalls,restorePhoneCalls,phoneContactStatus} from './phone-calls.js';
 import {residentHistoryIds,archivedResidentIds,deletedResidentIds} from './resident-history-ids.js';
 import {createPopulationDirectory} from './population-directory.js';
@@ -552,6 +552,32 @@ function legacyCompactCareIntent(layout){
    ...(a.phase==='using'&&a.id==='sofa'?['manualFullLeisure']:a.phase==='using'&&own(a,'shortSelfCare')?['shortSelfCare']:[])])&&
   (a.phase!=='using'||a.id!=='sofa'||a.manualFullLeisure===true)&&s.actionQueues?.nextSeq>1;
 }
+// M3 is a separate ordinary social cohort, never a manual-object action.
+function compactOrdinarySocialCommand(command,parked=false){
+ return record(command)&&exact(command,['seq','type','targetId','actionId',...(parked?['blockedReason','blockedAt']:[])])&&
+  command.type==='social'&&['talk','argue'].includes(command.actionId);
+}
+function compactOrdinarySocialScope(layout){
+ const ids=Object.keys(layout.people),s=layout.shared,q=s.actionQueues;
+ if(ids.length!==2||layout.autonomyEnabled||!ids.every(id=>{
+  const row=layout.people[id],a=row.actor;
+  return row.visual.kind==='cas'&&row.identity.lifeStage==='adult'&&layout.linksByResident[id].dwellingId===layout.activeDwellingId&&
+   a.action===null&&!a.activitySession&&a.autonomy?.enabled===false&&s.careerSystem?.byResident?.[id]===null&&!s.recruitmentSystem?.byResident?.[id];
+ })||s.socialAction||s.phoneCalls?.active||s.sportsSharedWatch?.active||s.familyPlans?.plans?.length||s.familyPlans?.mealTracks?.length||
+  s.homeMarket?.orders?.length!==0||s.kitchen?.deliveries?.length!==0||s.kitchen?.pantryDeliveries?.length!==0||
+  !record(q?.byResident)||!record(q?.blockedByResident)||!exact(q.byResident,ids)||!exact(q.blockedByResident,ids))return false;
+ let queued=0;
+ for(const [lane,parked] of [[q.byResident,false],[q.blockedByResident,true]])for(const [id,rows] of Object.entries(lane)){
+  if(!Array.isArray(rows)||!rows.every(c=>compactOrdinarySocialCommand(c,parked)&&ids.includes(c.targetId)&&c.targetId!==id))return false;
+  queued+=rows.length;
+ }
+ if(queued>1)return false;
+ const session=s.additionalSocial;
+ return session===null||queued===0&&record(session)&&
+  exact(session,['schema','seq','initiator','partner','actionId','phase','elapsed','createdAt'])&&
+  ids.includes(session.initiator)&&ids.includes(session.partner)&&session.initiator!==session.partner&&
+  ['talk','argue'].includes(session.actionId);
+}
 function readCompactOwnerCheckpoint(raw,{topology,address}={}){
  try{
   assert(typeof raw==='string'&&raw.length<=LIMIT,'checkpoint-size');
@@ -574,8 +600,11 @@ function readCompactOwnerCheckpoint(raw,{topology,address}={}){
    'checkpoint-compact-residence');
   assert(index.activeIds.every(id=>layout.people[id].visual.kind==='cas'),'checkpoint-compact-cas-required');
   const active=index.ids.filter(id=>layout.people[id].actor.action!==null),emptyQueues=compactQueuesEmpty(s.actionQueues);
-  const manual=active.length>0||!emptyQueues;
-  if(manual){
+  const social=Boolean(s.additionalSocial)||[s.actionQueues?.byResident,s.actionQueues?.blockedByResident]
+   .some(lane=>record(lane)&&Object.values(lane).some(rows=>Array.isArray(rows)&&rows.some(c=>c?.type==='social')));
+  const manual=!social&&(active.length>0||!emptyQueues);
+  if(social)assert(compactOrdinarySocialScope(layout),'checkpoint-compact-social-scope');
+  else if(manual){
    assert(index.activeIds.length>=1&&index.activeIds.length<=4&&!layout.autonomyEnabled&&
     index.activeIds.every(id=>layout.people[id].actor.autonomy?.enabled===false&&s.careerSystem?.byResident?.[id]===null&&!s.recruitmentSystem?.byResident?.[id])&&
     active.every(id=>index.activeIds.includes(id)&&record(layout.people[id].actor.action)&&
@@ -593,7 +622,7 @@ function readCompactOwnerCheckpoint(raw,{topology,address}={}){
    !s.recruitmentSystem?.byResident?.[index.activeIds[0]];
   assert(index.ids.every(id=>!layout.people[id].actor.activitySession&&
    (!s.careerSystem?.byResident?.[id]?.currentShift||careerOnly))&&
-   !s.socialAction&&!s.additionalSocial&&!s.phoneCalls?.active&&!s.sportsSharedWatch?.active&&
+   !s.socialAction&&(!s.additionalSocial||social)&&!s.phoneCalls?.active&&!s.sportsSharedWatch?.active&&
    !(s.familyPlans?.mealTracks?.length),'checkpoint-compact-active-intent-pending');
   const context=createProspectiveResidentialGeometry(topology,address.lotId);
   assert(context.ok,'checkpoint-compact-context');
@@ -627,7 +656,8 @@ export function beginCompactManualQualification(raw,{topology,address,maximumSte
   if(!read.ok)return read;
   let root=read.root;
   const before=read.proof.layout,ids=residentIdsForSimulation(root),s=before.shared;
-  assert(!before.clock.paused&&!before.autonomyEnabled&&ids.length>=1&&ids.length<=4&&
+  assert(!s.additionalSocial&&[s.actionQueues.byResident,s.actionQueues.blockedByResident].every(lane=>Object.values(lane).every(rows=>rows.every(compactManualCommand)))&&
+   !before.clock.paused&&!before.autonomyEnabled&&ids.length>=1&&ids.length<=4&&
    ids.every(id=>root.people[id].actor.autonomy.enabled===false&&s.careerSystem.byResident[id]===null&&!s.recruitmentSystem.byResident[id])&&
    !s.familyPlans?.plans?.length&&s.homeMarket?.orders?.length===0&&s.kitchen?.deliveries?.length===0&&s.kitchen?.pantryDeliveries?.length===0&&
    Math.floor(before.clock.minutes/1440)===Math.floor((before.clock.minutes+maximumSteps*.3)/1440)&&before.clock.minutes+maximumSteps*.3<=10000000,
@@ -717,6 +747,110 @@ export function beginCompactManualQualification(raw,{topology,address,maximumSte
   });
   return Object.freeze({ok:true,qualificationOnly:true,maximumSteps,workset});
  }catch(e){return fail(/^checkpoint-/.test(e?.message??'')?e.message:'checkpoint-compact-manual-unqualified');}
+}
+
+/** M3 local native compatibility only. This retained two-adult timeline
+ * owns its own native clock/league; it is not a City3 phase or writer.
+ * Ordinary social uses the complete native generator and saved restorer.
+ */
+export function beginCompactSocialQualification(raw,{topology,address,maximumSteps=500}={}){
+ try{
+  assert(Number.isSafeInteger(maximumSteps)&&maximumSteps>=1&&maximumSteps<=500,'checkpoint-compact-social-budget');
+  const context=Object.freeze({...topology,mapping:freezeCheckpointLayout(copy(topology.mapping))}),owner=freezeCheckpointLayout(copy(address));
+  let read=readCompactOwnerCheckpoint(raw,{topology:context,address:owner});
+  if(!read.ok)return read;
+  let root=read.root;
+  const before=read.proof.layout,s=before.shared,ids=Object.keys(before.people);
+  // Garden growth belongs to a later local-domain qualification. The
+  // disclosed fresh compact fixture has no garden records to advance.
+  assert(compactOrdinarySocialScope(before)&&!before.clock.paused&&
+   Object.keys(root.world.outdoors?.gardens??{}).length===0&&
+   Math.floor(before.clock.minutes/1440)===Math.floor((before.clock.minutes+maximumSteps*.3)/1440)&&
+   before.clock.minutes+maximumSteps*.3<=10000000,'checkpoint-compact-social-qualification-scope');
+  read=null;
+  let steps=0,busy=false;
+  function dispose(){root=null;}
+  function run(fn){
+   if(!root||busy)return fail('checkpoint-compact-social-retired-or-busy');
+   busy=true;
+   try{return fn();}catch(e){dispose();return fail(/^checkpoint-/.test(e?.message??'')?e.message:'checkpoint-compact-social-unqualified');}
+   finally{busy=false;}
+  }
+  function observe(){return {minutes:root.minutes,social:copy(root.additionalSocial),actors:ids.map(id=>{
+   const a=savedResidentActor(root,id);
+   return {id,position:copy(a.position),action:copy(a.action),needs:copy(a.needs),event:a.event,
+    pending:copy(root.actionQueues.byResident[id]),blocked:copy(root.actionQueues.blockedByResident[id])};
+  })};}
+  function snapshot(){
+   const layout=snapshotIndependentHousehold(root),bytes=JSON.stringify({kind:CHECKPOINT_KIND,schema:1,layout});
+   const checked=validateCompactOwnerCheckpointBytes(bytes,{topology:context,address:owner});
+   assert(checked.ok,checked.reason||'checkpoint-compact-social-output');
+   assert(compactOrdinarySocialScope(layout),'checkpoint-compact-social-output-scope');
+   nativeEqual(layout,checked.layout,'compact-social-inverse');
+   for(const key of ['selectedId','activeDwellingId','nextResidentSerial','linksByResident','kinship','autonomyEnabled'])
+    nativeEqual(before[key],layout[key],'compact-social-fixed-'+key);
+   for(const key of ['world','shop','financialHistory','inventory','careerSystem','recruitmentSystem'])
+    nativeEqual(s[key],layout.shared[key],'compact-social-fixed-'+key);
+   for(const id of ids){
+    nativeEqual(before.people[id].identity,layout.people[id].identity,'compact-social-identity');
+    nativeEqual(before.people[id].visual,layout.people[id].visual,'compact-social-visual');
+   }
+   return freezeCheckpointLayout({ok:true,qualificationOnly:true,layout:checked.layout,bytes,steps,observed:observe()});
+  }
+  const workset=Object.freeze({
+   enqueue(initiator,partner,actionId){
+    if(arguments.length!==3)return fail('checkpoint-compact-social-request');
+    return run(()=>{
+     if(steps>=maximumSteps)return fail('checkpoint-compact-social-budget');
+     if(!ids.includes(initiator)||!ids.includes(partner)||initiator===partner||!['talk','argue'].includes(actionId)||
+      root.additionalSocial||!compactQueuesEmpty(root.actionQueues))return fail('checkpoint-compact-social-command');
+     const task=queueAddressedSocial(root,initiator,partner,actionId);
+     return task?freezeCheckpointLayout({ok:true,task:copy(task)}):fail('checkpoint-compact-social-command');
+    });
+   },
+   cancel(residentId){
+    if(arguments.length!==1)return fail('checkpoint-compact-social-request');
+    return run(()=>{
+     if(!ids.includes(residentId)||![root.additionalSocial?.initiator,root.additionalSocial?.partner].includes(residentId))
+      return fail('checkpoint-compact-social-no-session');
+     return Object.freeze({ok:true,cancelled:cancelAddressedSocial(root,residentId)});
+    });
+   },
+   step(){
+    if(arguments.length!==0)return fail('checkpoint-compact-social-request');
+    return run(()=>{
+     if(steps>=maximumSteps)return fail('checkpoint-compact-social-budget');
+     const prior=observe(),events=[];
+     let observed=null,physical=null;
+     steps++;
+     try{
+      assert(tickIndependentSoloHousehold(root,.3,events)===true,'checkpoint-compact-social-native-step');
+      observed=observe();
+      for(let i=0;i<ids.length;i++){
+       const a=observed.actors[i],b=prior.actors[i],distance=Math.hypot(a.position.x-b.position.x,a.position.z-b.position.z);
+       const budget=extraRouteTravelBudget(null,.3)+1e-8,
+        staticClear=isClearLine(b.position,a.position,root.world),peerClear=residentCollisionFree(root,a.id,a.position),
+        sweptPeerClear=residentSegmentClear(root,a.id,b.position,a.position);
+       if(!(distance<=budget&&staticClear&&peerClear&&sweptPeerClear)){
+        physical={failedResidentId:a.id,distance,budget,staticClear,peerClear,sweptPeerClear};
+        throw Error('checkpoint-compact-social-physical');
+       }
+      }
+      return freezeCheckpointLayout({ok:true,qualificationOnly:true,steps,minutes:root.minutes,prior,observed,events:copy(events)});
+     }catch(e){
+      if(!observed)try{observed=observe();}catch{}
+      dispose();
+      return freezeCheckpointLayout({ok:false,reason:/^checkpoint-/.test(e?.message??'')?e.message:'checkpoint-compact-social-native-failure',
+       steps,prior,observed,events:copy(events),physical});
+     }
+    });
+   },
+   snapshot(){if(arguments.length!==0)return fail('checkpoint-compact-social-request');return run(snapshot);},
+   close(){if(arguments.length!==0)return fail('checkpoint-compact-social-request');return run(()=>{const result=snapshot();dispose();return result;});},
+   dispose(){if(busy||!root)return false;dispose();return true;}
+  });
+  return Object.freeze({ok:true,qualificationOnly:true,maximumSteps,workset});
+ }catch(e){return fail(/^checkpoint-/.test(e?.message??'')?e.message:'checkpoint-compact-social-unqualified');}
 }
 
 /** B2c.7: a bounded, non-persistable compact local-phase witness.
@@ -909,7 +1043,7 @@ export function beginDetachedCompactCareWorkset(raw,{topology,address}={}){
   const owner=freezeCheckpointLayout(copy(address));
   let read=readCompactOwnerCheckpoint(raw,{topology:context,address:owner});
   if(!read.ok)return read;
-  assert(compactQueuesEmpty(read.proof.layout.shared.actionQueues)&&legacyCompactCareIntent(read.proof.layout),'checkpoint-compact-workset-scope');
+  assert(!read.proof.layout.shared.additionalSocial&&compactQueuesEmpty(read.proof.layout.shared.actionQueues)&&legacyCompactCareIntent(read.proof.layout),'checkpoint-compact-workset-scope');
   let root=read.root,geometry=read.geometry,before=read.proof.layout,remaining=3,busy=false;
   read=null;
   function close(){root=null;geometry=null;before=null;remaining=0;}
