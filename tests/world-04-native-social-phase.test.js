@@ -85,6 +85,8 @@ test('WORLD-04 N0a five critical all-owner steps match retained native outputs w
     const pre=city(()=>projectCityOwnerLayouts(data.selected,JSON.stringify(data.previousState),before,topology));
     sample.preparationMilliseconds=performance.now()-preStart;sample.preStateBytes=pre.bytes;sample.preStateHash=hash(pre.bytes);save();
     assert.deepEqual(pre.layouts,before);assert.equal(pre.state.systems.socialGraph.nextSeq,next);
+    if(round===65)assert.equal(pre.bytes,report.samples.find(x=>x.round===64).candidate.bytes,
+     'settled coldnext uses the exact previous candidate bytes, independently reproduced by gold');
     await post('Profiler.startPreciseCoverage',{callCount:true,detailed:true});
     const started=performance.now();
     try{report.explicitCityFacades++;candidate=projectCity3OrdinarySocialStep(data.selected,pre.bytes,topology);}
@@ -156,7 +158,19 @@ test('WORLD-04 N0a five critical all-owner steps match retained native outputs w
   assert.equal(report.explicitColdPostReads,5);assert.equal(report.samples.length,5);assert.equal(report.operations.length,2);
   report.result='N0A_PASS_ONLY';save();
  }catch(e){
-  report.failure??={message:e.message,stack:e.stack,round:activeSample?.round??report.goldRounds.at(-1)?.round??0,
-   nativeObserved:gold?Object.fromEntries(Object.entries(gold).map(([id,r])=>[id,snapshotIndependentHousehold(r)])):null};save();throw e;
- }finally{gold=null;if(profiler)await post('Profiler.disable');observer.disconnect();save();}
+  report.failure??={message:e.message,stack:e.stack,round:activeSample?.round??report.goldRounds.at(-1)?.round??0};save();
+  report.failure.nativeObserved=gold?Object.fromEntries(Object.entries(gold).map(([id,r])=>{
+   try{return [id,{layout:snapshotIndependentHousehold(r)}];}
+   catch(snapshotError){return [id,{snapshotError:snapshotError.message}];}
+  })):null;save();throw e;
+ }finally{
+  gold=null;let cleanupError=null;
+  try{if(profiler)await post('Profiler.disable');}catch(e){cleanupError=e;}
+  try{observer.disconnect();}catch(e){cleanupError??=e;}
+  if(cleanupError){
+   report.observerCleanupError={message:cleanupError.message,stack:cleanupError.stack};
+   if(!report.failure){report.failure={stage:'observer-cleanup',message:cleanupError.message};save();throw cleanupError;}
+  }
+  save();
+ }
 });
