@@ -19,7 +19,7 @@ const report={qualification:'SHARED_GRAPH_BOUNDARY_AND_POLICY_ONLY',nativeTicks:
 const save=()=>{if(process.env.WORLD_L1B_S2A_RECEIPTS)writeFileSync(process.env.WORLD_L1B_S2A_RECEIPTS,JSON.stringify(report,null,2));};
 function issue(g,a,b,type='gift.accepted',extra={}){
  const event={actorId:a,targetId:b,type,at:480,...extra},receipt=applySocialEvent(g,event);report.graphIssues++;
- if(!receipt||report.graphIssues>2060){report.failure={stage:'native-graph-issue',event,receipt,graph:g};save();assert.fail('native graph issue/cap');}
+ if(!receipt||report.graphIssues>2060){report.failure??={stage:'native-graph-issue',event,receipt,graph:g};save();assert.fail('native graph issue/cap');}
  if(report.graphIssues%256===0)save();return receipt;
 }
 function native(g,now=480,allowed=g.persons){report.directGraphRestores++;return restoreSocialGraph(copy(g),g.persons,null,{now,allowed});}
