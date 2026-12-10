@@ -1,3 +1,4 @@
+import {compactOrdinarySocialScope} from './city/ordinary-social-scope.js';
 import {prepareHouseholdEffectStep} from './household-clock.js';
 import {compactNativeLotView} from './city/native-lot.js';
 import {spatialContext,residentAtHome} from './city/spatial-context.js';
@@ -12,7 +13,7 @@ import {restoreRecruitmentSystem} from './career-recruitment.js';
 import {residentUnavailableForHome} from './career-work.js';
 import {applyWorkMoodContext} from './career-worklife.js';
 import {beginHouseholdCareerTime,beginProtectedHouseholdCareerTime,beginHouseholdStockTime,settleHouseholdStockTime,settleHouseholdGardenTime,settleHouseholdSportsTime,settleHouseholdBillTime} from './household-clock.js';
-import {savedResidentActor,activeResidenceIds,activeAdditionalIds,isIndependentSoloHousehold,isIndependentIntegratedHousehold,markIndependentIntegratedHousehold} from './resident-registry.js';
+import {snapshotIndependentHousehold,savedResidentActor,activeResidenceIds,activeAdditionalIds,isIndependentSoloHousehold,isIndependentIntegratedHousehold,markIndependentIntegratedHousehold} from './resident-registry.js';
 import {captureFamilyMeal,collectFamilyMeal,settleFamilyMeals,reconcileFamilySocial} from './family-plans.js';
 import {recordStoryDrawing} from './life-stories.js';
 import {inventoryFor} from './gifts-leisure.js';
@@ -1773,6 +1774,17 @@ function tickDetachedCompactCareAtClockImpl(root,geometry,after,sportsWorld,even
     !sportsWorld||!Array.isArray(eventSink))throw Error('city3-compact-step-scope');
  return runDetachedCompactPhases(root,after,sportsWorld,eventSink,false);
 }
+/** Separate ordinary two-adult phase; the existing single-care/career
+ * admission remains unchanged. The caller supplies a common clock/league;
+ * this adapter never advances the league or grants City3/write authority. */
+export function tickDetachedCompactOrdinarySocialAtClock(root,geometry,after,sportsWorld,eventSink){
+ if(!isIndependentIntegratedHousehold(root)||spatialContext(root)||!compactNativeLotView(geometry,root.world)||
+  root.paused||root.autonomy.enabled||after!==root.minutes+.3||
+  gameDayIndex(root.minutes)!==gameDayIndex(after)||!sportsWorld||!Array.isArray(eventSink)||
+  Object.keys(root.world.outdoors?.gardens??{}).length!==0||
+  !compactOrdinarySocialScope(snapshotIndependentHousehold(root)))throw Error('city3-compact-social-step-scope');
+ return runDetachedCompactPhases(root,after,sportsWorld,eventSink,false);
+}
 /** Closed career-only phase. The City3 caller binds its actual owner;
  * this function grants no city/session/write authority. */
 export function tickDetachedCompactCareerAtClock(root,geometry,after,sportsWorld,eventSink){
@@ -1801,8 +1813,8 @@ function runDetachedCompactPhases(root,after,sportsWorld,eventSink,protectCareer
  const sport=phases.next();
  if(sport.done||sport.value.phase!=='sports'||Object.values(sport.value.watching).some(v=>v!==0))
   throw Error('city3-compact-step-sports');
- // No second league invocation. Compact care has no TV watchers, so it
- // consumes the canonical league image without an additional fan effect.
+ // No second league invocation. These narrow cohorts have no TV watchers, so they
+ // consume the canonical league image without an additional fan effect.
  root.sportsWorld=JSON.parse(JSON.stringify(sportsWorld));
  const done=phases.next();
  if(!done.done||done.value!==true)throw Error('city3-compact-step-incomplete');

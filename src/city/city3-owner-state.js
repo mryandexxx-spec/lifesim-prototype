@@ -13,7 +13,8 @@ import {indexPopulationIdentities} from '../population-directory.js';
 import {MAX_PEOPLE,MAX_PAIRS,restoreSocialGraph} from '../social-graph.js';
 import {archivedResidentIds,deletedResidentIds} from '../resident-history-ids.js';
 import {assertNativeSocialOriginFloor} from './social-lineage.js';
-import {prepareCompactDraftJoinLayout,prepareCompactDraftResidenceLayout,qualifyCompactLocalAction,restoreIndependentCheckpointBytes,advanceCompactCareOwnerAtCityClock,advanceCompactCareerOwnerAtCityClock,advanceCompactCareerOwnerDayRolloverAtCityClock,advanceCompactCareOwnerDayRolloverAtCityClock,beginDetachedCompactCareWorkset} from '../independent-migration-stage.js';
+import {prepareCompactDraftJoinLayout,prepareCompactDraftResidenceLayout,qualifyCompactLocalAction,restoreIndependentCheckpointBytes,advanceCompactOrdinarySocialAtCityClock,advanceCompactCareOwnerAtCityClock,advanceCompactCareerOwnerAtCityClock,advanceCompactCareerOwnerDayRolloverAtCityClock,advanceCompactCareOwnerDayRolloverAtCityClock,beginDetachedCompactCareWorkset} from '../independent-migration-stage.js';
+import {compactOrdinarySocialScope} from './ordinary-social-scope.js';
 import {advanceHouseholdRuntime} from '../household.js';
 import {snapshotIndependentHousehold} from '../resident-registry.js';
 import {captureNativeEffectOwner} from './native-effect-owner.js';
@@ -384,6 +385,84 @@ export function qualifyCity3OrdinarySocialPredecessor(sourceBytes,previousStateB
   const parsed=selected(sourceBytes,topology),previous=checkState(decode(previousStateBytes),parsed,catalog,topology);
   return oneOriginSocialPredecessor(previous,parsed);
  });
+}
+function controlledOrdinarySocialHost(layout,lotId){
+ const s=layout.shared,ids=Object.keys(layout.people),q=s.actionQueues;
+ return layout.schema===2&&!layout.autonomyEnabled&&ids.length===2&&ids.every(id=>['alex','mira'].includes(id)&&
+  layout.linksByResident[id]?.dwellingId===layout.activeDwellingId&&layout.people[id].visual.kind==='legacy'&&
+  layout.people[id].actor.place?.kind==='lot'&&layout.people[id].actor.place.lotId===lotId&&
+  layout.people[id].actor.autonomy?.enabled===false&&!layout.people[id].actor.action&&!layout.people[id].actor.activitySession&&s.careerSystem?.byResident?.[id]===null&&
+  !s.recruitmentSystem?.byResident?.[id])&&
+  !s.socialAction&&!s.additionalSocial&&!s.phoneCalls?.active&&!s.sportsSharedWatch?.active&&
+  !s.familyPlans?.plans?.length&&!s.familyPlans?.mealTracks?.length&&!Object.keys(s.travelGroups?.byId??{}).length&&
+  Object.keys(s.world.outdoors?.gardens??{}).length===0&&
+  s.homeMarket?.orders?.length===0&&s.kitchen?.deliveries?.length===0&&s.kitchen?.pantryDeliveries?.length===0&&
+  Object.values(q.byResident).every(rows=>!rows.length)&&Object.values(q.blockedByResident).every(rows=>!rows.length);
+}
+function socialAllocationInterval(before,after,seed){
+ need(Number.isSafeInteger(after.nextSeq)&&after.nextSeq>=seed&&after.nextSeq<=1e9,'city3-social-allocation-counter');
+ const old=new Map(Object.values(before.pairs).flatMap(p=>p.events).map(e=>[e.seq,e])),allocated=[];
+ for(const pair of Object.values(after.pairs))for(const e of pair.events){
+  if(old.has(e.seq))same(e,old.get(e.seq),'city3-social-retained-event-changed');
+  else{need(e.seq>=seed&&e.seq<after.nextSeq,'city3-social-allocation-interval');allocated.push(e.seq);}
+ }
+ return {start:seed,end:after.nextSeq,retainedNewSequences:allocated.sort((a,b)=>a-b)};
+}
+/** One pure detached all-owner ordinary phase. Inputs are structural data,
+ * not write authority. The actual selected session must invoke this itself
+ * and mint its own private preview; callers cannot submit this result. */
+export function projectCity3OrdinarySocialStep(sourceBytes,previousStateBytes,topology,catalog=topology?.catalog){
+ let phase=null;
+ const result=guarded(()=>{
+  need(catalog===topology?.catalog,'city3-social-step-catalog');
+  const parsed=selected(sourceBytes,topology),previous=checkState(decode(previousStateBytes),parsed,catalog,topology);
+  oneOriginSocialPredecessor(previous,parsed);
+  const old=previous.state,hid=old.control.householdId,others=sorted(Object.keys(old.households).filter(id=>id!==hid));
+  const after=old.clock.minutes+.3,layout=previous.layouts[hid];
+  need(others.length===2&&controlledOrdinarySocialHost(layout,topology.mapping.lotId)&&others.every(id=>compactOrdinarySocialScope(previous.layouts[id])),
+   'city3-social-step-scope');
+  if(old.clock.paused)return freeze({ok:true,state:previous.state,bytes:previousStateBytes,layouts:previous.layouts,
+   eventsByOwner:Object.fromEntries([hid,...others].map(id=>[id,[]])),
+   summary:{qualificationOnly:true,steps:0,minutes:0,ownerOrder:[hid,...others],allocationIntervals:{}}});
+  need(Math.floor(old.clock.minutes/1440)===Math.floor(after/1440),'city3-social-step-scope');
+  let next=old.systems.socialGraph.nextSeq;
+  const access=ok(deriveCity3ControlledAccess(old,layout,topology)),seeded=copy(layout);
+  seeded.shared.socialGraph.nextSeq=next;
+  const root=ok(restoreIndependentCheckpointBytes(JSON.stringify({kind:'mob-independent-checkpoint',schema:2,layout:seeded}),{spatial:access.spatial})).root;
+  same(snapshotIndependentHousehold(root),seeded,'city3-social-controlled-inverse');
+  phase={householdId:hid,prior:seeded,observed:null,events:[]};
+  let events;
+  try{events=advanceHouseholdRuntime(root,.3,null,captureNativeEffectOwner(root,topology));}
+  catch(e){
+   try{phase.observed=snapshotIndependentHousehold(root);}catch{}
+   phase.nativeReason=typeof e?.message==='string'?e.message:null;phase.eventsCompleteness='native-driver-threw-before-return';throw e;
+  }
+  const controlled=snapshotIndependentHousehold(root),layouts={[hid]:controlled},counts={[hid]:events.length},outputs={[hid]:copy(events)};
+  phase.observed=controlled;phase.events=copy(events);
+  same(controlled.clock,{...old.clock,minutes:after},'city3-social-clock');
+  same(controlled.shared.socialGraph,seeded.shared.socialGraph,'city3-social-controlled-graph');
+  for(const key of ['calendar','artMarket'])same(controlled.shared[key],layout.shared[key],'city3-social-controlled-global');
+  const intervals={[hid]:socialAllocationInterval(layout.shared.socialGraph,controlled.shared.socialGraph,next)};
+  next=controlled.shared.socialGraph.nextSeq;
+  for(const id of others){
+   const local=previous.layouts[id],input=copy(local);input.shared.socialGraph.nextSeq=next;
+   const stepped=advanceCompactOrdinarySocialAtCityClock(JSON.stringify({kind:'mob-independent-checkpoint',schema:1,layout:input}),
+    {topology,address:addressOf(old,id),after,sportsWorld:controlled.shared.sportsWorld});
+   phase={householdId:id,prior:input,observed:stepped.layout??stepped.observed??null,events:stepped.events??[],
+    eventsCompleteness:stepped.ok?'native-phase-returned':stepped.eventsCompleteness??'native-phase-not-confirmed'};
+   if(!stepped.ok)return freeze({ok:false,reason:stepped.reason,nativeFailure:stepped,phase});
+   same(stepped.layout.clock,controlled.clock,'city3-social-clock');
+   intervals[id]=socialAllocationInterval(local.shared.socialGraph,stepped.layout.shared.socialGraph,next);
+   next=stepped.layout.shared.socialGraph.nextSeq;layouts[id]=stepped.layout;counts[id]=stepped.eventCount;outputs[id]=copy(stepped.events);
+  }
+  phase={stage:'all-owner-inverse',layouts,eventsByOwner:outputs};
+  const made=projectCheckedOwnerLayouts(parsed,previous,layouts,topology,catalog);
+  same(made.layouts,layouts,'city3-social-native-output-inverse');
+  need(made.state.systems.socialGraph.nextSeq===next,'city3-social-canonical-counter');
+  return freeze({ok:true,state:made.state,bytes:JSON.stringify(made.state),layouts:made.layouts,eventsByOwner:outputs,
+   summary:{qualificationOnly:true,steps:1,minutes:.3,ownerOrder:[hid,...others],eventCounts:counts,allocationIntervals:intervals}});
+ });
+ return result.ok?result:freeze({...result,...(phase?{phase}:{} )});
 }
 export function prepareCityOwnerMigration(sourceBytes,topology){
  return assembleCityOwnerState(sourceBytes,topology);

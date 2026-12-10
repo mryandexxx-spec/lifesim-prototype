@@ -1,3 +1,4 @@
+import {compactOrdinarySocialScope} from './city/ordinary-social-scope.js';
 /** Strict native checkpoint validation and guarded storage sessions.
  * Native diagnostics and production city envelopes share the physical write
  * boundary; explicit staging APIs retain their isolated diagnostic contract. */
@@ -9,7 +10,7 @@ import {projectEconomyIntent,adoptEconomyIntent} from './city/economy-owner.js';
 import {inspectV1Save} from './qsk-09-save-safety.js';
 import {loadHousehold,newHousehold,setHouseholdAutonomy,advanceHouseholdRuntime} from './household.js';
 import {detachLoadedV1Household,reassembleLoadedV1Household,createIndependentSoloHousehold,createDetachedHouseholdIndex,savedResidentActor,snapshotIndependentHousehold,isIndependentIntegratedHousehold} from './resident-registry.js';
-import {residentIdsForSimulation,cancelAdditionalResidentAction,extraRouteTravelBudget,residentCollisionFree,residentSegmentClear,enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions,ordinaryPersonalStopAllowed,ordinaryPersonalStopRelease,applyOrdinaryPersonalStop,playerPoolStopAllowed,applyPlayerPoolStop,dispatchAdditionalResidentQueues,tickAdditionalResidents,tickDetachedCompactCareAtClock,tickDetachedCompactCareerAtClock,tickDetachedCompactCareerDayRolloverAtClock,tickDetachedCompactCareDayRolloverAtClock,tickIndependentSoloHousehold} from './resident-activity-runtime.js';
+import {residentIdsForSimulation,cancelAdditionalResidentAction,extraRouteTravelBudget,residentCollisionFree,residentSegmentClear,enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions,ordinaryPersonalStopAllowed,ordinaryPersonalStopRelease,applyOrdinaryPersonalStop,playerPoolStopAllowed,applyPlayerPoolStop,dispatchAdditionalResidentQueues,tickAdditionalResidents,tickDetachedCompactCareAtClock,tickDetachedCompactOrdinarySocialAtClock,tickDetachedCompactCareerAtClock,tickDetachedCompactCareerDayRolloverAtClock,tickDetachedCompactCareDayRolloverAtClock,tickIndependentSoloHousehold} from './resident-activity-runtime.js';
 import {sanitizeQueueCommand,retryBlockedAction,newActionQueues,restoreActionQueues,prepareQueueEdit,blockedActions,upgradeActionQueuesForTravel,restoreTravelActionQueues,enqueueAction} from './action-queue.js';
 import {spatialContext,residentAtHome} from './city/spatial-context.js';
 import {enqueueNativeTravel,cancelNativeTravel,parkAwayHomeHead,applyNativeTravelHandoff} from './city/spatial-runtime.js';
@@ -553,31 +554,6 @@ function legacyCompactCareIntent(layout){
   (a.phase!=='using'||a.id!=='sofa'||a.manualFullLeisure===true)&&s.actionQueues?.nextSeq>1;
 }
 // M3 is a separate ordinary social cohort, never a manual-object action.
-function compactOrdinarySocialCommand(command,parked=false){
- return record(command)&&exact(command,['seq','type','targetId','actionId',...(parked?['blockedReason','blockedAt']:[])])&&
-  command.type==='social'&&['talk','argue'].includes(command.actionId);
-}
-function compactOrdinarySocialScope(layout){
- const ids=Object.keys(layout.people),s=layout.shared,q=s.actionQueues;
- if(ids.length!==2||layout.autonomyEnabled||!ids.every(id=>{
-  const row=layout.people[id],a=row.actor;
-  return row.visual.kind==='cas'&&row.identity.lifeStage==='adult'&&layout.linksByResident[id].dwellingId===layout.activeDwellingId&&
-   a.action===null&&!a.activitySession&&a.autonomy?.enabled===false&&s.careerSystem?.byResident?.[id]===null&&!s.recruitmentSystem?.byResident?.[id];
- })||s.socialAction||s.phoneCalls?.active||s.sportsSharedWatch?.active||s.familyPlans?.plans?.length||s.familyPlans?.mealTracks?.length||
-  s.homeMarket?.orders?.length!==0||s.kitchen?.deliveries?.length!==0||s.kitchen?.pantryDeliveries?.length!==0||
-  !record(q?.byResident)||!record(q?.blockedByResident)||!exact(q.byResident,ids)||!exact(q.blockedByResident,ids))return false;
- let queued=0;
- for(const [lane,parked] of [[q.byResident,false],[q.blockedByResident,true]])for(const [id,rows] of Object.entries(lane)){
-  if(!Array.isArray(rows)||!rows.every(c=>compactOrdinarySocialCommand(c,parked)&&ids.includes(c.targetId)&&c.targetId!==id))return false;
-  queued+=rows.length;
- }
- if(queued>1)return false;
- const session=s.additionalSocial;
- return session===null||queued===0&&record(session)&&
-  exact(session,['schema','seq','initiator','partner','actionId','phase','elapsed','createdAt'])&&
-  ids.includes(session.initiator)&&ids.includes(session.partner)&&session.initiator!==session.partner&&
-  ['talk','argue'].includes(session.actionId);
-}
 function readCompactOwnerCheckpoint(raw,{topology,address}={}){
  try{
   assert(typeof raw==='string'&&raw.length<=LIMIT,'checkpoint-size');
@@ -856,6 +832,49 @@ export function beginCompactSocialQualification(raw,{topology,address,maximumSte
   });
   return Object.freeze({ok:true,qualificationOnly:true,maximumSteps,workset});
  }catch(e){return fail(/^checkpoint-/.test(e?.message??'')?e.message:'checkpoint-compact-social-unqualified');}
+}
+
+/** One detached ordinary social phase at a caller-derived common clock and
+ * league. Pure native transport, not a selected predecessor or write token.
+ * All personal/shared fields still pass the full native inverse. */
+export function advanceCompactOrdinarySocialAtCityClock(raw,{topology,address,after,sportsWorld}={}){
+ let root=null,geometry=null,prior=null,observed=null,nativeCompleted=false;const events=[];
+ try{
+  const read=readCompactOwnerCheckpoint(raw,{topology,address});if(!read.ok)return read;
+  root=read.root;geometry=read.geometry;const before=read.proof.layout,s=before.shared,ids=Object.keys(before.people);
+  assert(compactOrdinarySocialScope(before)&&!before.clock.paused&&after===before.clock.minutes+.3&&
+   Math.floor(before.clock.minutes/1440)===Math.floor(after/1440),'checkpoint-compact-social-step-scope');
+  prior=copy(before);
+  assert(tickDetachedCompactOrdinarySocialAtClock(root,geometry,after,sportsWorld,events)===true,'checkpoint-compact-social-native-step');
+  nativeCompleted=true;
+  observed=snapshotIndependentHousehold(root);
+  assert(compactOrdinarySocialScope(observed),'checkpoint-compact-social-output-scope');
+  nativeEqual({...before.clock,minutes:after},observed.clock,'compact-social-clock');
+  for(const key of ['selectedId','activeDwellingId','nextResidentSerial','linksByResident','kinship','autonomyEnabled'])
+   nativeEqual(before[key],observed[key],'compact-social-fixed-'+key);
+  for(const key of ['world','shop','financialHistory','inventory','careerSystem','recruitmentSystem'])
+   nativeEqual(s[key],observed.shared[key],'compact-social-fixed-'+key);
+  nativeEqual(sportsWorld,observed.shared.sportsWorld,'compact-social-sports');
+  for(const id of ids){
+   nativeEqual(before.people[id].identity,observed.people[id].identity,'compact-social-identity');
+   nativeEqual(before.people[id].visual,observed.people[id].visual,'compact-social-visual');
+   const a=before.people[id].actor.position,b=observed.people[id].actor.position;
+   assert(Math.hypot(b.x-a.x,b.z-a.z)<=extraRouteTravelBudget(null,.3)+1e-8&&isClearLine(a,b,root.world)&&
+    residentCollisionFree(root,id,b)&&residentSegmentClear(root,id,a,b),'checkpoint-compact-social-physical');
+  }
+  nativeEqual(s.world,root.world,'compact-social-fixed-world');
+  assert(compactNativeLotView(geometry,root.world),'checkpoint-compact-world-context');
+  const bytes=JSON.stringify({kind:CHECKPOINT_KIND,schema:1,layout:observed});assert(bytes.length<=LIMIT,'checkpoint-size');
+  const layout=snapshotIndependentHousehold(restoreNativeCheckpoint(observed,null,null,null,root.world));
+  nativeEqual(observed,layout,'compact-social-inverse');
+  return freezeCheckpointLayout({ok:true,qualificationOnly:true,layout,events:copy(events),eventCount:events.length});
+ }catch(e){
+  if(root&&observed===null)try{observed=snapshotIndependentHousehold(root);}catch{}
+  return freezeCheckpointLayout({ok:false,reason:/^(checkpoint-|city3-)/.test(e?.message??'')?e.message:'checkpoint-compact-social-step-unqualified',
+   nativeReason:typeof e?.message==='string'?e.message:null,prior,observed,events:copy(events),
+   eventsCompleteness:nativeCompleted?'native-phase-returned':'native-phase-not-confirmed'});
+ }
+ finally{root=null;geometry=null;}
 }
 
 /** B2c.7: a bounded, non-persistable compact local-phase witness.
