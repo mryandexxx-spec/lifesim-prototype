@@ -1,0 +1,126 @@
+{
+  "sourceCode": "c28698d16f3bfcdf8af51eca5712b7c6516f332c",
+  "sourceGlobalStep": 625,
+  "sourceBytesHash": "42602a1a8178c88b678fb5f4f27f2794251ed7c9c23182a747b52108a399417f",
+  "bytes": "{\"kind\":\"mob-independent-checkpoint\",\"schema\":1,\"layout\":{\"kind\":\"detached-household-candidate\",\"schema\":1,\"clock\":{\"version\":1,\"minutes\":667.4999999999776,\"speed\":1,\"paused\":false},\"autonomyEnabled\":false,\"selectedId\":\"resident_3\",\"activeDwellingId\":\"home-birch-court\",\"nextResidentSerial\":8,\"linksByResident\":{\"resident_3\":{\"familyId\":\"family-home-birch-court\",\"dwellingId\":\"home-birch-court\"},\"resident_4\":{\"familyId\":\"family-home-birch-court\",\"dwellingId\":\"home-birch-court\"},\"resident_5\":{\"familyId\":\"family-home-birch-court\",\"dwellingId\":\"home-birch-court\"},\"resident_6\":{\"familyId\":\"family-home-birch-court\",\"dwellingId\":\"home-birch-court\"}},\"kinship\":[],\"people\":{\"resident_3\":{\"id\":\"resident_3\",\"identity\":{\"firstName\":\"Manual0\",\"lastName\":\"Fixture\",\"lifeStage\":\"adult\"},\"visual\":{\"kind\":\"cas\",\"appearance\":{\"sex\":\"female\",\"axes\":[0,0,0],\"outfitId\":\"female_casualsuit02\"}},\"actor\":{\"needs\":{\"hunger\":75.68749999999895,\"energy\":95.71583529412057,\"hygiene\":76.24999999999986,\"fun\":35.12499999999804,\"social\":76.99999999999811,\"bladder\":74.37499999999979},\"position\":{\"x\":0,\"z\":1.5},\"action\":null,\"event\":\"Пришёл в выбранное место\",\"autonomy\":{\"enabled\":false,\"nextAt\":521.5000000000008},\"personality\":{\"schema\":1,\"traitIds\":[\"temperament.calm\",\"habits.neat\"],\"preferences\":{\"likes\":[],\"dislikes\":[]}},\"mind\":{\"memories\":[{\"id\":\"bed\",\"at\":514.5000000000008,\"fulfilled\":false}],\"emotions\":[{\"source\":\"bed\",\"at\":514.5000000000008,\"until\":874.5000000000008,\"intensity\":47,\"fulfilled\":false}],\"wish\":{\"id\":\"sofa\",\"since\":480,\"until\":960},\"mood\":{\"value\":76,\"label\":\"Спокоен\"}},\"activitySession\":null}},\"resident_4\":{\"id\":\"resident_4\",\"identity\":{\"firstName\":\"Manual1\",\"lastName\":\"Fixture\",\"lifeStage\":\"adult\"},\"visual\":{\"kind\":\"cas\",\"appearance\":{\"sex\":\"female\",\"axes\":[0,0,0],\"outfitId\":\"female_casualsuit02\"}},\"actor\":{\"needs\":{\"hunger\":75.68749999999895,\"energy\":96.17832941176727,\"hygiene\":76.24999999999986,\"fun\":35.12499999999804,\"social\":76.99999999999811,\"bladder\":74.37499999999979},\"position\":{\"x\":-1.8399999999999999,\"z\":4.119999999999999},\"action\":null,\"event\":\"Маршрут недоступен; задание отложено\",\"autonomy\":{\"enabled\":false,\"nextAt\":538.2999999999982},\"personality\":{\"schema\":1,\"traitIds\":[\"temperament.calm\",\"habits.neat\"],\"preferences\":{\"likes\":[],\"dislikes\":[]}},\"mind\":{\"memories\":[{\"id\":\"bed\",\"at\":531.2999999999982,\"fulfilled\":false}],\"emotions\":[{\"source\":\"bed\",\"at\":531.2999999999982,\"until\":891.2999999999982,\"intensity\":47,\"fulfilled\":false}],\"wish\":{\"id\":\"sofa\",\"since\":480,\"until\":960},\"mood\":{\"value\":76,\"label\":\"Спокоен\"}},\"activitySession\":null}},\"resident_5\":{\"id\":\"resident_5\",\"identity\":{\"firstName\":\"Manual2\",\"lastName\":\"Fixture\",\"lifeStage\":\"adult\"},\"visual\":{\"kind\":\"cas\",\"appearance\":{\"sex\":\"female\",\"axes\":[0,0,0],\"outfitId\":\"female_casualsuit02\"}},\"actor\":{\"needs\":{\"hunger\":75.68749999999895,\"energy\":97.07960000000189,\"hygiene\":76.24999999999986,\"fun\":35.12499999999804,\"social\":76.99999999999811,\"bladder\":74.37499999999979},\"position\":{\"x\":0.2,\"z\":2},\"action\":null,\"event\":\"Пришёл в выбранное место\",\"autonomy\":{\"enabled\":false,\"nextAt\":570.3999999999934},\"personality\":{\"schema\":1,\"traitIds\":[\"temperament.calm\",\"habits.neat\"],\"preferences\":{\"likes\":[],\"dislikes\":[]}},\"mind\":{\"memories\":[{\"id\":\"bed\",\"at\":563.3999999999934,\"fulfilled\":false}],\"emotions\":[{\"source\":\"bed\",\"at\":563.3999999999934,\"until\":923.3999999999934,\"intensity\":47,\"fulfilled\":false}],\"wish\":{\"id\":\"sofa\",\"since\":480,\"until\":960},\"mood\":{\"value\":77,\"label\":\"Спокоен\"}},\"activitySession\":null}},\"resident_6\":{\"id\":\"resident_6\",\"identity\":{\"firstName\":\"Manual3\",\"lastName\":\"Fixture\",\"lifeStage\":\"adult\"},\"visual\":{\"kind\":\"cas\",\"appearance\":{\"sex\":\"female\",\"axes\":[0,0,0],\"outfitId\":\"female_casualsuit02\"}},\"actor\":{\"needs\":{\"hunger\":75.68749999999895,\"energy\":99.99687058823498,\"hygiene\":76.24999999999986,\"fun\":35.12499999999804,\"social\":76.99999999999811,\"bladder\":74.37499999999979},\"position\":{\"x\":-1.27,\"z\":2.505},\"action\":{\"id\":\"move\",\"phase\":\"walking\",\"elapsed\":0,\"automatic\":false,\"goal\":{\"x\":-0.4,\"z\":1.9}},\"event\":\"Идёт в выбранное место\",\"autonomy\":{\"enabled\":false,\"nextAt\":674.4999999999776},\"personality\":{\"schema\":1,\"traitIds\":[\"temperament.calm\",\"habits.neat\"],\"preferences\":{\"likes\":[],\"dislikes\":[]}},\"mind\":{\"memories\":[{\"id\":\"bed\",\"at\":667.4999999999776,\"fulfilled\":false}],\"emotions\":[{\"source\":\"bed\",\"at\":667.4999999999776,\"until\":1027.4999999999777,\"intensity\":47,\"fulfilled\":false}],\"wish\":{\"id\":\"sofa\",\"since\":480,\"until\":960},\"mood\":{\"value\":78,\"label\":\"Спокоен\"}},\"activitySession\":null}}},\"shared\":{\"calendar\":{\"schema\":1,\"startCivilDate\":\"2026-11-23\",\"anchorConfirmed\":false,\"events\":[],\"occurrenceOverrides\":[],\"eventSeq\":1,\"holidays\":[],\"reminderReceipts\":[],\"weekendDays\":[5,6]},\"careerSystem\":{\"schema\":1,\"nextEmploymentId\":1,\"byResident\":{\"resident_3\":null,\"resident_4\":null,\"resident_5\":null,\"resident_6\":null},\"settlementIds\":[],\"incidentIds\":[],\"incidentHistory\":{\"resident_3\":[],\"resident_4\":[],\"resident_5\":[],\"resident_6\":[]},\"professionalGoals\":{\"schema\":1,\"byResident\":{\"resident_3\":{},\"resident_4\":{},\"resident_5\":{},\"resident_6\":{}}},\"endedContracts\":{\"resident_3\":[],\"resident_4\":[],\"resident_5\":[],\"resident_6\":[]},\"portableLeave\":{\"resident_3\":0,\"resident_4\":0,\"resident_5\":0,\"resident_6\":0}},\"recruitmentSystem\":{\"schema\":1,\"nextApplicationId\":1,\"byResident\":{\"resident_3\":null,\"resident_4\":null,\"resident_5\":null,\"resident_6\":null},\"history\":{\"resident_3\":[],\"resident_4\":[],\"resident_5\":[],\"resident_6\":[]},\"cooldowns\":{\"resident_3\":{},\"resident_4\":{},\"resident_5\":{},\"resident_6\":{}}},\"socialGraph\":{\"schema\":1,\"persons\":[\"resident_3\",\"resident_4\",\"resident_5\",\"resident_6\"],\"nextSeq\":1,\"pairs\":{},\"lifeStages\":{\"resident_3\":\"adult\",\"resident_4\":\"adult\",\"resident_5\":\"adult\",\"resident_6\":\"adult\"},\"familyLinks\":[]},\"inventory\":{},\"actionQueues\":{\"schema\":1,\"nextSeq\":15,\"byResident\":{\"resident_3\":[],\"resident_4\":[],\"resident_5\":[],\"resident_6\":[]},\"blockedByResident\":{\"resident_3\":[],\"resident_4\":[{\"seq\":11,\"type\":\"move\",\"x\":0.55,\"z\":1.5,\"blockedReason\":\"unreachable-route\",\"blockedAt\":551.6999999999952}],\"resident_5\":[],\"resident_6\":[]}},\"world\":{\"construction\":{\"schema\":2,\"revision\":0,\"lot\":{\"minX\":-8,\"maxX\":8,\"minZ\":-6,\"maxZ\":6},\"step\":0.5,\"floorCells\":[\"-12,-3\",\"-12,-2\",\"-12,-1\",\"-12,0\",\"-12,1\",\"-12,2\",\"-12,3\",\"-12,4\",\"-12,5\",\"-12,6\",\"-12,7\",\"-12,8\",\"-11,-3\",\"-11,-2\",\"-11,-1\",\"-11,0\",\"-11,1\",\"-11,2\",\"-11,3\",\"-11,4\",\"-11,5\",\"-11,6\",\"-11,7\",\"-11,8\",\"-10,-3\",\"-10,-2\",\"-10,-1\",\"-10,0\",\"-10,1\",\"-10,2\",\"-10,3\",\"-10,4\",\"-10,5\",\"-10,6\",\"-10,7\",\"-10,8\",\"-9,-3\",\"-9,-2\",\"-9,-1\",\"-9,0\",\"-9,1\",\"-9,2\",\"-9,3\",\"-9,4\",\"-9,5\",\"-9,6\",\"-9,7\",\"-9,8\",\"-8,-3\",\"-8,-2\",\"-8,-1\",\"-8,0\",\"-8,1\",\"-8,2\",\"-8,3\",\"-8,4\",\"-8,5\",\"-8,6\",\"-8,7\",\"-8,8\",\"-7,-3\",\"-7,-2\",\"-7,-1\",\"-7,0\",\"-7,1\",\"-7,2\",\"-7,3\",\"-7,4\",\"-7,5\",\"-7,6\",\"-7,7\",\"-7,8\",\"-6,-3\",\"-6,-2\",\"-6,-1\",\"-6,0\",\"-6,1\",\"-6,2\",\"-6,3\",\"-6,4\",\"-6,5\",\"-6,6\",\"-6,7\",\"-6,8\",\"-5,-3\",\"-5,-2\",\"-5,-1\",\"-5,0\",\"-5,1\",\"-5,2\",\"-5,3\",\"-5,4\",\"-5,5\",\"-5,6\",\"-5,7\",\"-5,8\",\"-4,-3\",\"-4,-2\",\"-4,-1\",\"-4,0\",\"-4,1\",\"-4,2\",\"-4,3\",\"-4,4\",\"-4,5\",\"-4,6\",\"-4,7\",\"-4,8\",\"-3,-3\",\"-3,-2\",\"-3,-1\",\"-3,0\",\"-3,1\",\"-3,2\",\"-3,3\",\"-3,4\",\"-3,5\",\"-3,6\",\"-3,7\",\"-3,8\",\"-2,-3\",\"-2,-2\",\"-2,-1\",\"-2,0\",\"-2,1\",\"-2,2\",\"-2,3\",\"-2,4\",\"-2,5\",\"-2,6\",\"-2,7\",\"-2,8\",\"-1,-3\",\"-1,-2\",\"-1,-1\",\"-1,0\",\"-1,1\",\"-1,2\",\"-1,3\",\"-1,4\",\"-1,5\",\"-1,6\",\"-1,7\",\"-1,8\",\"0,-3\",\"0,-2\",\"0,-1\",\"0,0\",\"0,1\",\"0,2\",\"0,3\",\"0,4\",\"0,5\",\"0,6\",\"0,7\",\"0,8\",\"1,-3\",\"1,-2\",\"1,-1\",\"1,0\",\"1,1\",\"1,2\",\"1,3\",\"1,4\",\"1,5\",\"1,6\",\"1,7\",\"1,8\",\"2,-3\",\"2,-2\",\"2,-1\",\"2,0\",\"2,1\",\"2,2\",\"2,3\",\"2,4\",\"2,5\",\"2,6\",\"2,7\",\"2,8\",\"3,-3\",\"3,-2\",\"3,-1\",\"3,0\",\"3,1\",\"3,2\",\"3,3\",\"3,4\",\"3,5\",\"3,6\",\"3,7\",\"3,8\",\"4,-3\",\"4,-2\",\"4,-1\",\"4,0\",\"4,1\",\"4,2\",\"4,3\",\"4,4\",\"4,5\",\"4,6\",\"4,7\",\"4,8\",\"5,-3\",\"5,-2\",\"5,-1\",\"5,0\",\"5,1\",\"5,2\",\"5,3\",\"5,4\",\"5,5\",\"5,6\",\"5,7\",\"5,8\",\"6,-3\",\"6,-2\",\"6,-1\",\"6,0\",\"6,1\",\"6,2\",\"6,3\",\"6,4\",\"6,5\",\"6,6\",\"6,7\",\"6,8\",\"7,-3\",\"7,-2\",\"7,-1\",\"7,0\",\"7,1\",\"7,2\",\"7,3\",\"7,4\",\"7,5\",\"7,6\",\"7,7\",\"7,8\",\"8,-3\",\"8,-2\",\"8,-1\",\"8,0\",\"8,1\",\"8,2\",\"8,3\",\"8,4\",\"8,5\",\"8,6\",\"8,7\",\"8,8\",\"9,-3\",\"9,-2\",\"9,-1\",\"9,0\",\"9,1\",\"9,2\",\"9,3\",\"9,4\",\"9,5\",\"9,6\",\"9,7\",\"9,8\",\"10,-3\",\"10,-2\",\"10,-1\",\"10,0\",\"10,1\",\"10,2\",\"10,3\",\"10,4\",\"10,5\",\"10,6\",\"10,7\",\"10,8\",\"11,-3\",\"11,-2\",\"11,-1\",\"11,0\",\"11,1\",\"11,2\",\"11,3\",\"11,4\",\"11,5\",\"11,6\",\"11,7\",\"11,8\"],\"wallEdges\":[],\"openings\":[{\"id\":\"opening-1\",\"type\":\"door\",\"edgeIds\":[\"starter:north:3\",\"starter:north:4\",\"starter:north:5\"]},{\"id\":\"opening-2\",\"type\":\"door\",\"edgeIds\":[\"starter:north:-6\",\"starter:north:-5\",\"starter:north:-4\"]}],\"materials\":{\"floor\":{},\"wall\":{}},\"roofModules\":[],\"legacy\":false,\"nextId\":3,\"starterShell\":{\"west\":-12,\"east\":12,\"north\":-3,\"south\":9},\"starterOwned\":[],\"starterRemoved\":[],\"starterSolidSides\":[\"east\",\"south\"]},\"furniture\":{\"schema\":1,\"revision\":0,\"instances\":[{\"instanceId\":\"compact-bed-1\",\"prefabId\":\"bed\",\"x\":-3,\"z\":2.5,\"yaw\":0,\"location\":\"home\"},{\"instanceId\":\"compact-shower-1\",\"prefabId\":\"shower\",\"x\":-4.3,\"z\":-0.25,\"yaw\":0,\"location\":\"home\"},{\"instanceId\":\"compact-toilet-1\",\"prefabId\":\"toilet\",\"x\":-0.9,\"z\":-0.6,\"yaw\":180,\"location\":\"home\"},{\"instanceId\":\"compact-fridge-1\",\"prefabId\":\"fridge\",\"x\":4.5,\"z\":-0.35,\"yaw\":0,\"location\":\"home\"},{\"instanceId\":\"compact-sofa-1\",\"prefabId\":\"sofa\",\"x\":2.7,\"z\":3.1,\"yaw\":0,\"location\":\"home\"}]},\"outdoors\":{\"schema\":1,\"revision\":0,\"ground\":[],\"features\":[],\"nextId\":1}},\"shop\":{\"schema\":1,\"credits\":0,\"nextId\":1},\"financialHistory\":{\"schema\":1,\"nextId\":1,\"entries\":[]},\"homeMarket\":{\"schema\":1,\"orders\":[]},\"kitchen\":{\"schema\":1,\"pantry\":{\"vegetables\":8,\"grains\":8,\"dairy\":8,\"meat\":0,\"chicken\":0,\"herbs\":0},\"prepared\":[],\"deliveries\":[],\"pantryDeliveries\":[],\"dirtyDishes\":0,\"lastPantryDay\":0},\"gardenRewards\":{\"schema\":1,\"alexLastAdmireAt\":null,\"miraLastAdmireAt\":null},\"gardenRoutine\":{\"schema\":1,\"dayIndex\":0,\"householdCount\":0,\"lastHouseholdAt\":null,\"byResident\":{\"resident_3\":{\"lastSlot\":-1,\"nextAt\":480,\"lastAutoAt\":null,\"count\":0},\"resident_4\":{\"lastSlot\":-1,\"nextAt\":480,\"lastAutoAt\":null,\"count\":0},\"resident_5\":{\"lastSlot\":-1,\"nextAt\":480,\"lastAutoAt\":null,\"count\":0},\"resident_6\":{\"lastSlot\":-1,\"nextAt\":480,\"lastAutoAt\":null,\"count\":0}}},\"gardenMilestones\":{\"schema\":1,\"byResident\":{\"resident_3\":{\"plots\":[],\"wishHistory\":[],\"lastMilestoneAt\":null,\"lastOfferSlot\":-1}}},\"poolAutoRoutine\":{\"schema\":1,\"dayIndex\":0,\"byResident\":{\"resident_3\":{\"lastSlot\":-1,\"lastStart\":null,\"count\":0},\"resident_4\":{\"lastSlot\":-1,\"lastStart\":null,\"count\":0},\"resident_5\":{\"lastSlot\":-1,\"lastStart\":null,\"count\":0},\"resident_6\":{\"lastSlot\":-1,\"lastStart\":null,\"count\":0}}},\"householdBills\":{\"schema\":1,\"activatedDayIndex\":0,\"lastIssuedCycle\":0,\"lastPaidCycle\":0,\"lastReminderCycle\":0},\"socialAction\":null,\"additionalSocial\":null,\"phoneCalls\":{\"schema\":1,\"nextId\":1,\"active\":null,\"lastCompletedAt\":null,\"receipts\":[]},\"notificationHistory\":{\"schema\":1,\"nextId\":1,\"entries\":[]},\"sportsWorld\":{\"schema\":1,\"leagueId\":\"blins-league\",\"seasonId\":0,\"seasonStartDay\":0,\"seed\":2624123080,\"results\":[],\"history\":[]},\"sportsSharedWatch\":{\"schema\":1,\"active\":null,\"memories\":[]},\"lifeAspirations\":{\"schema\":1,\"byResident\":{\"resident_3\":{\"definitionId\":\"home\",\"selectedAt\":480,\"earned\":0,\"created\":0,\"sold\":false,\"lastFinanceSeq\":0,\"lastArtworkAt\":480,\"initialWorkIds\":[]},\"resident_4\":{\"definitionId\":\"home\",\"selectedAt\":480,\"earned\":0,\"created\":0,\"sold\":false,\"lastFinanceSeq\":0,\"lastArtworkAt\":480,\"initialWorkIds\":[]},\"resident_5\":{\"definitionId\":\"home\",\"selectedAt\":480,\"earned\":0,\"created\":0,\"sold\":false,\"lastFinanceSeq\":0,\"lastArtworkAt\":480,\"initialWorkIds\":[]},\"resident_6\":{\"definitionId\":\"home\",\"selectedAt\":480,\"earned\":0,\"created\":0,\"sold\":false,\"lastFinanceSeq\":0,\"lastArtworkAt\":480,\"initialWorkIds\":[]}}},\"recurringTasks\":{\"schema\":1,\"byResident\":{\"resident_3\":{\"day\":{\"key\":\"day:2026-11-23:20780\",\"startedAt\":480,\"kind\":\"rest\",\"target\":1,\"dismissed\":false,\"proofs\":[]},\"week\":{\"key\":\"week:2026-11-23:20780\",\"startedAt\":480,\"kind\":\"rest\",\"target\":3,\"dismissed\":false,\"proofs\":[]}},\"resident_4\":{\"day\":{\"key\":\"day:2026-11-23:20780\",\"startedAt\":480,\"kind\":\"rest\",\"target\":1,\"dismissed\":false,\"proofs\":[]},\"week\":{\"key\":\"week:2026-11-23:20780\",\"startedAt\":480,\"kind\":\"rest\",\"target\":3,\"dismissed\":false,\"proofs\":[]}},\"resident_5\":{\"day\":{\"key\":\"day:2026-11-23:20780\",\"startedAt\":480,\"kind\":\"rest\",\"target\":1,\"dismissed\":false,\"proofs\":[]},\"week\":{\"key\":\"week:2026-11-23:20780\",\"startedAt\":480,\"kind\":\"rest\",\"target\":3,\"dismissed\":false,\"proofs\":[]}},\"resident_6\":{\"day\":{\"key\":\"day:2026-11-23:20780\",\"startedAt\":480,\"kind\":\"rest\",\"target\":1,\"dismissed\":false,\"proofs\":[]},\"week\":{\"key\":\"week:2026-11-23:20780\",\"startedAt\":480,\"kind\":\"rest\",\"target\":3,\"dismissed\":false,\"proofs\":[]}}}}},\"runtimeClockByResident\":{\"resident_3\":{\"version\":1,\"minutes\":667.4999999999776,\"speed\":1,\"paused\":false},\"resident_4\":{\"version\":1,\"minutes\":667.4999999999776,\"speed\":1,\"paused\":false},\"resident_5\":{\"version\":1,\"minutes\":667.4999999999776,\"speed\":1,\"paused\":false},\"resident_6\":{\"version\":1,\"minutes\":667.4999999999776,\"speed\":1,\"paused\":false}}}}",
+  "address": {
+    "householdId": "residence-birch-court",
+    "dwellingId": "home-birch-court",
+    "lotId": "birch-court"
+  },
+  "ids": [
+    "resident_3",
+    "resident_4",
+    "resident_5",
+    "resident_6"
+  ],
+  "goal": {
+    "type": "move",
+    "x": 0.55,
+    "z": 1.5
+  },
+  "expectedParked": {
+    "seq": 11,
+    "type": "move",
+    "x": 0.55,
+    "z": 1.5,
+    "blockedReason": "unreachable-route",
+    "blockedAt": 551.6999999999952
+  },
+  "expectedCounter": 15,
+  "expectedControlObservedAt800": [
+    {
+      "id": "resident_3",
+      "position": {
+        "x": 0,
+        "z": 1.5
+      },
+      "action": null,
+      "needs": {
+        "hunger": 74.47999999999865,
+        "energy": 94.2458352941215,
+        "hygiene": 75.19999999999982,
+        "fun": 33.75999999999749,
+        "social": 76.15999999999758,
+        "bladder": 72.79999999999973
+      },
+      "event": "Пришёл в выбранное место",
+      "pending": [],
+      "blocked": []
+    },
+    {
+      "id": "resident_4",
+      "position": {
+        "x": -1.8399999999999999,
+        "z": 4.119999999999999
+      },
+      "action": null,
+      "needs": {
+        "hunger": 74.47999999999865,
+        "energy": 94.7083294117682,
+        "hygiene": 75.19999999999982,
+        "fun": 33.75999999999749,
+        "social": 76.15999999999758,
+        "bladder": 72.79999999999973
+      },
+      "event": "Маршрут недоступен; задание отложено",
+      "pending": [],
+      "blocked": [
+        {
+          "seq": 11,
+          "type": "move",
+          "x": 0.55,
+          "z": 1.5,
+          "blockedReason": "unreachable-route",
+          "blockedAt": 551.6999999999952
+        }
+      ]
+    },
+    {
+      "id": "resident_5",
+      "position": {
+        "x": 0.2,
+        "z": 2
+      },
+      "action": null,
+      "needs": {
+        "hunger": 74.47999999999865,
+        "energy": 95.60960000000283,
+        "hygiene": 75.19999999999982,
+        "fun": 33.75999999999749,
+        "social": 76.15999999999758,
+        "bladder": 72.79999999999973
+      },
+      "event": "Пришёл в выбранное место",
+      "pending": [],
+      "blocked": []
+    },
+    {
+      "id": "resident_6",
+      "position": {
+        "x": -0.4,
+        "z": 1.9
+      },
+      "action": null,
+      "needs": {
+        "hunger": 74.47999999999865,
+        "energy": 98.52687058823592,
+        "hygiene": 75.19999999999982,
+        "fun": 33.75999999999749,
+        "social": 76.15999999999758,
+        "bladder": 72.79999999999973
+      },
+      "event": "Пришёл в выбранное место",
+      "pending": [],
+      "blocked": []
+    }
+  ],
+  "expectedControlMinutesAt800": 719.9999999999696,
+  "provenance": {
+    "kind": "synthetic-native-checkpoint",
+    "recipe": "tests/world-04-compact-manual-fixture.mjs: fixtures(), birch-court, four residents; native bed then own admission move; care-only retries before quanta 184, 367, 550; fixed .3-minute native steps",
+    "capture": "continuous native snapshot after quantum 625; observed reference after quantum 800",
+    "fixtureInputHash": "cef4d4e054ae46cedf56b723df8e52f18ebb56681f12127b526ba4b9817c38e0",
+    "automaticVacateOutcome": "resident_4 move parked; explicit retry required"
+  }
+}

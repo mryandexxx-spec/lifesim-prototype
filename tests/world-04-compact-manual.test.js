@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {writeFileSync} from 'node:fs';
+import {readFileSync,writeFileSync} from 'node:fs';
 import {beginCompactManualQualification,validateCompactOwnerCheckpointBytes,prepareCompactDraftJoinLayout,qualifyCompactLocalAction,beginDetachedCompactCareWorkset,advanceCompactCareOwnerAtCityClock,advanceCompactCareerOwnerAtCityClock} from '../src/independent-migration-stage.js';
 import {copy,ok,raw,hash,topology,fixtures,WAVES} from './world-04-compact-manual-fixture.mjs';
 const inputs=fixtures(),receipts=[],totals={quanta:0,fullBranches:0,shortBranches:0},no=(r,reason)=>{assert.equal(r?.ok,false);if(reason)assert.equal(r.reason,reason);};
 const FROZEN_INPUT_HASH='cef4d4e054ae46cedf56b723df8e52f18ebb56681f12127b526ba4b9817c38e0';
 assert.equal(hash(inputs),FROZEN_INPUT_HASH,'exact pre-experiment frozen native inputs');
 assert.equal(hash(inputs.map(({routes,...physical})=>physical)),'d63e41c3767a8c82763fe671a59cd69af192c3d0a3b5bbcd9a1a6553c2d166d6','original physical data commands and schedule unchanged');
+const recoveryOrigin=JSON.parse(readFileSync(new URL('./fixtures/world-04-compact-bed-recovery.json',import.meta.url)));
+const guardedFixture=f=>f.lotId==='birch-court'&&f.n===4;
 const idle=rows=>rows.every(r=>!r.action&&!r.pending.length&&!r.blocked.length);
 const careBlocked=(row,kind)=>row.blocked.filter(t=>t.type==='object'&&t.actionId===kind);
 function save(){if(process.env.WORLD_M2_RECEIPTS)writeFileSync(process.env.WORLD_M2_RECEIPTS,JSON.stringify({inputHash:hash(inputs),totals,receipts},null,2));}
@@ -14,7 +16,7 @@ function step(w){totals.quanta++;assert.ok(totals.quanta<=29196);const r=w.step(
 function start(f,bytes=f.bytes,max=800){return ok(beginCompactManualQualification(bytes,{topology,address:f.address,maximumSteps:max})).workset;}
 function branch(f,kind,{mode='care',queued=null,probes=false}={}){
  totals.fullBranches++;const w=start(f,queued??f.bytes),trace=[],used=new Set(),done=new Set(),slots=new Set(),retry=[],snapshots=[];
- let observed,steps=0,ops=0,phase='staging',cancelled=false,expected=null,maxReservations=0,firstUse=null,last=[],minStoredPoseDistance=Infinity;const sampled=new Set(),crossings=[],completionMemories=[];
+ let observed,steps=0,ops=0,phase='staging',cancelled=false,expected=null,maxReservations=0,firstUse=null,last=[],minStoredPoseDistance=Infinity;const sampled=new Set(),crossings=[],completionMemories=[],parkTransitions=[];
  const snapshot=label=>{const s=ok(w.snapshot());snapshots.push({label,steps:s.steps,hash:hash(s.bytes),bytes:s.bytes});return s;};
  const enqueue=(id,c)=>{ops++;const r=ok(w.enqueue(id,c));trace.push({op:'enqueue',id,task:r.task,steps});return r;};
  const probe=label=>{const s=snapshot(label),cold=start(f,s.bytes,1);totals.shortBranches++;try{step(cold);expected=ok(cold.snapshot()).layout;}finally{cold.dispose();}sampled.add(label);};
@@ -76,6 +78,24 @@ function branch(f,kind,{mode='care',queued=null,probes=false}={}){
     else if(mode!=='door'&&observed.some(a=>a.action?.phase==='using')&&!sampled.has('using')){assert.ok(steps<100);probe('using');}
     else if(mode==='door'&&phase==='opposing'&&observed.some(a=>a.action?.phase==='walking')&&!sampled.has('opposing'))probe('opposing');
    }
+   if(mode==='park'){
+    const previous=r.prior.find(a=>a.id==='resident_4'),current=observed.find(a=>a.id==='resident_4');
+    if(!previous.blocked.some(t=>t.seq===11)&&current.blocked.some(t=>t.seq===11)){
+     assert.equal(steps,239,'actual bounded native guard transition');
+     assert.equal(previous.action?.id,'move');assert.equal(previous.action.phase,'walking');
+     assert.deepEqual(current.blocked,[recoveryOrigin.expectedParked]);
+     assert.deepEqual(current.position,previous.position,'parking cannot invent movement');
+     assert.equal(current.action,null);assert.equal(current.pending.length,0);
+     assert.equal(current.event,'Маршрут недоступен; задание отложено');
+     parkTransitions.push({steps,prior:previous,observed:current});
+    }
+    if(steps>=239){
+     assert.deepEqual(current.blocked,[recoveryOrigin.expectedParked],'exact original parked intent remains in custody');
+     assert.equal(current.action,null);assert.equal(current.pending.length,0);
+     assert.notEqual(current.event,'Пришёл в выбранное место','parked move is never reported as arrival');
+    }
+    if(steps===625)assert.equal(snapshot('native-recovery-origin').bytes,recoveryOrigin.bytes,'regenerate the checked-in PUBLIC synthetic native history');
+   }
    if(observed.some(a=>a.blocked.length)&&!sampled.has('parked')){snapshot('parked');sampled.add('parked');}
    if(mode==='door'&&phase==='staging'&&idle(observed)){
     for(let i=0;i<f.ids.length;i++){
@@ -86,7 +106,11 @@ function branch(f,kind,{mode='care',queued=null,probes=false}={}){
    }
    if(idle(observed)&&!(mode==='door'&&phase!=='opposing'))break;
   }
-  assert.ok(idle(observed),'all native intents must complete and vacate; parked is not complete');
+  if(mode==='park'){
+   assert.ok(guardedFixture(f)&&kind==='bed');assert.equal(steps,800);assert.equal(parkTransitions.length,1);
+   assert.ok(idle(observed.filter(a=>a.id!=='resident_4')),'other three native vacates complete');
+   assert.deepEqual(observed,recoveryOrigin.expectedControlObservedAt800,'exact original guarded terminal outcome');
+  }else assert.ok(idle(observed),'all native intents must complete and vacate; parked is not complete');
   if(mode==='door'){
    assert.equal(new Set(crossings.map(c=>c.id)).size,f.ids.length,'every actor actually passed its native door in the opposite direction');
    for(let i=0;i<f.ids.length;i++)assert.ok(Math.hypot(observed[i].position.x-f.opposing[i].x,observed[i].position.z-f.opposing[i].z)<.12);
@@ -94,14 +118,15 @@ function branch(f,kind,{mode='care',queued=null,probes=false}={}){
    for(let i=0;i<f.ids.length;i++){
     if(!(mode==='cancel'&&i===0)){assert.ok(used.has(f.ids[i]),'real native use');assert.ok(done.has(f.ids[i]),'real native completion');}
     else assert.ok(!done.has(f.ids[i]),'cancel is not completion');
-    assert.ok(Math.hypot(observed[i].position.x-f.vacate[i].x,observed[i].position.z-f.vacate[i].z)<.12,'actual vacate');
+    if(!(mode==='park'&&f.ids[i]==='resident_4'))assert.ok(Math.hypot(observed[i].position.x-f.vacate[i].x,observed[i].position.z-f.vacate[i].z)<.12,'actual vacate');
    }
    assert.ok(ops<=32);if(kind==='bed'){assert.equal(slots.size,2,'two real distinct native bed halves');assert.ok(sampled.has('both-halves-using'),'actual simultaneous native two-half use');}
   }
   if(probes)assert.equal(sampled.has(mode==='cancel'?'cancel-next':'walking'),true);
   const final=ok(w.close());
+  if(mode==='park'){assert.equal(final.layout.shared.actionQueues.nextSeq,15);assert.deepEqual(final.observed.find(a=>a.id==='resident_4').blocked,[recoveryOrigin.expectedParked]);}
   if(mode!=='door')for(let i=0;i<f.ids.length;i++)assert.equal(final.layout.people[f.ids[i]].actor.mind.memories.filter(m=>m.id===kind).length,mode==='cancel'&&i===0?0:1);
-  return {ok:true,queued,layout:final.layout,bytes:final.bytes,summary:{steps,ops,phase,maxReservations,minStoredPoseDistance,slots:[...slots],used:[...used],done:[...done],completionMemories,crossings,firstUse,retry,snapshots,trace}};
+  return {ok:true,queued,layout:final.layout,bytes:final.bytes,summary:{nativeOutcome:mode==='park'?'parked':'completed-or-cancelled',allVacatesComplete:mode!=='park',parkTransitions,steps,ops,phase,maxReservations,minStoredPoseDistance,slots:[...slots],used:[...used],done:[...done],completionMemories,crossings,firstUse,retry,snapshots,trace}};
  }catch(e){return {ok:false,queued,error:e.message,summary:{steps,ops,phase,used:[...used],done:[...done],completionMemories,crossings,retry,snapshots,trace,last,nativeFailure:e.nativeFailure}};}
  finally{w.dispose();}
 }
@@ -115,7 +140,10 @@ function positive(f,kind,mode='care'){
  return a.ok&&b.ok&&equal;
 }
 test('WORLD-04 M2 actual double-bed contention on two authored compact lots',()=>{
- const results=inputs.filter(f=>f.n===2||f.n===4).map(f=>positive(f,'bed'));assert.ok(results.every(Boolean));
+ const results=inputs.filter(f=>(f.n===2||f.n===4)&&!guardedFixture(f)).map(f=>positive(f,'bed'));assert.ok(results.every(Boolean));
+});
+test('WORLD-04 M2 native bed conflict preserves the parked manual move and exact cold state',()=>{
+ assert.ok(positive(inputs.find(guardedFixture),'bed','park'));
 });
 test('WORLD-04 M2 actual single-resource contention on two authored compact lots',()=>{
  const results=[];for(const f of inputs.filter(f=>f.n===4))for(const kind of ['fridge','shower','toilet','sofa'])results.push(positive(f,kind));assert.ok(results.every(Boolean));
