@@ -10,9 +10,10 @@ import {catalogSnapshot} from './catalog.js';
 import {createSpatialGeometry,spatialPortal,spatialEdge,canEnterSpatialLot} from './spatial.js';
 import {createPopulationDirectory} from '../population-directory.js';
 import {indexPopulationIdentities} from '../population-directory.js';
-import {MAX_PEOPLE,MAX_PAIRS,restoreSocialGraph} from '../social-graph.js';
+import {MAX_PEOPLE,MAX_PAIRS} from '../social-graph.js';
 import {archivedResidentIds,deletedResidentIds} from '../resident-history-ids.js';
 import {assertNativeSocialOriginFloor} from './social-lineage.js';
+import {assertCanonicalSocialGraph} from './social-graph-inverse.js';
 import {prepareCompactDraftJoinLayout,prepareCompactDraftResidenceLayout,qualifyCompactLocalAction,restoreIndependentCheckpointBytes,advanceCompactCareOwnerAtCityClock,advanceCompactCareerOwnerAtCityClock,advanceCompactCareerOwnerDayRolloverAtCityClock,advanceCompactCareOwnerDayRolloverAtCityClock,beginDetachedCompactCareWorkset} from '../independent-migration-stage.js';
 import {advanceHouseholdRuntime} from '../household.js';
 import {snapshotIndependentHousehold} from '../resident-registry.js';
@@ -213,15 +214,12 @@ function compose(slices,parsed,catalog){
  // Each owner has already passed its complete native inverse. The combined
  // graph needs its own inverse too: foreign retained sequence collisions or
  // aggregate reputation limits must never be hidden by per-owner validity.
- const retained=new Set(),allowed=new Set();
+ const allowed=new Set();
  for(const slice of slices){
   const layout=slice.layout,history={characterLibrary:layout.shared.characterLibrary,deletedCharacters:layout.shared.deletedCharacters};
   for(const id of [...Object.keys(layout.people),...archivedResidentIds(history),...deletedResidentIds(history)])allowed.add(id);
  }
- for(const pair of Object.values(graph.pairs))for(const event of pair.events){
-  need(!retained.has(event.seq),'city3-social-receipt-collision');retained.add(event.seq);
- }
- same(graph,restoreSocialGraph(graph,graph.persons,null,{now:state.clock.minutes,allowed:[...allowed]}),'city3-social-combined-inverse');
+ assertCanonicalSocialGraph(graph,state.clock.minutes,[...allowed]);
  const directory=indexPopulationIdentities(identities,{activeDwellingId:parsed.binding.mapping.dwellingId,referenceIds:graph.persons,
   kinship:[...R.kinship,...(R.dormantKinship?.edges??[])]});
  same(sorted(directory.referenceOnlyIds),sorted(Object.keys(R.referenceOwner)),'city3-directory-references');
