@@ -10,7 +10,9 @@ import {catalogSnapshot} from './catalog.js';
 import {createSpatialGeometry,spatialPortal,spatialEdge,canEnterSpatialLot} from './spatial.js';
 import {createPopulationDirectory} from '../population-directory.js';
 import {indexPopulationIdentities} from '../population-directory.js';
-import {MAX_PEOPLE,MAX_PAIRS} from '../social-graph.js';
+import {MAX_PEOPLE,MAX_PAIRS,restoreSocialGraph} from '../social-graph.js';
+import {archivedResidentIds,deletedResidentIds} from '../resident-history-ids.js';
+import {assertNativeSocialOriginFloor} from './social-lineage.js';
 import {prepareCompactDraftJoinLayout,prepareCompactDraftResidenceLayout,qualifyCompactLocalAction,restoreIndependentCheckpointBytes,advanceCompactCareOwnerAtCityClock,advanceCompactCareerOwnerAtCityClock,advanceCompactCareerOwnerDayRolloverAtCityClock,advanceCompactCareOwnerDayRolloverAtCityClock,beginDetachedCompactCareWorkset} from '../independent-migration-stage.js';
 import {advanceHouseholdRuntime} from '../household.js';
 import {snapshotIndependentHousehold} from '../resident-registry.js';
@@ -105,7 +107,7 @@ function proofIds(s,kind){
  }
  return ids;
 }
-function assemble(slices,parsed,catalog){
+function compose(slices,parsed,catalog){
  const origin=parsed.binding.mapping.householdId,scope=commonCatalog(parsed,catalog);
  need(slices.length>=1,'city3-no-owners');
  const ordered=[...slices].sort((a,b)=>a.address.householdId<b.address.householdId?-1:1);
@@ -114,7 +116,6 @@ function assemble(slices,parsed,catalog){
   registry:{nextResidentSerial:3,linksByResident:{},kinship:[],allocators:{},identityHistoryOwner:{},referenceOwner:{}},
   people:{},personRows:{},households:{},dwellings:{},lots:{},systems:{}};
  const R=state.registry,identities=[],employment=new Map(),application=new Map(),graph={schema:1,persons:[],nextSeq:1,pairs:{},lifeStages:{},familyLinks:[]};
- let historicalGraphs=0;
  const families=new Map();
  for(const slice of ordered){
   const old=copy(slice.state),{householdId:hid,dwellingId:did,lotId:lid}=slice.address;
@@ -173,10 +174,6 @@ function assemble(slices,parsed,catalog){
   }
   const g=old.systems.socialGraph;
   need(g?.schema===1&&g.persons.every(belongs)&&Object.keys(g.lifeStages).every(belongs)&&Object.values(g.pairs).every(p=>p.ids.every(belongs))&&g.familyLinks.every(e=>edgeOwned(e,hid,lookup,['from','to'])),'city3-graph-owner');
-  // Until cross-owner social proof/cursor semantics are qualified, only one
-  // historical sequence namespace may be nonempty. No renumber or truncation.
-  if(g.nextSeq>1)historicalGraphs++;
-  need(historicalGraphs<=1,'city3-social-history-collision');
   graph.nextSeq=Math.max(graph.nextSeq,g.nextSeq);graph.persons.push(...g.persons);graph.familyLinks.push(...g.familyLinks);
   merge(graph.pairs,g.pairs,'city3-duplicate-pair');merge(graph.lifeStages,g.lifeStages,'city3-duplicate-life-stage');
   if(own(g,'reputation')){
@@ -213,6 +210,18 @@ function assemble(slices,parsed,catalog){
  need(R.nextResidentSerial<=100000000&&Object.values(R.allocators).every(n=>n<=999999999),'city3-allocator-exhausted');
  need(new Set(graph.persons).size===graph.persons.length&&graph.persons.length<=MAX_PEOPLE&&Object.keys(graph.pairs).length<=MAX_PAIRS&&graph.familyLinks.length<=2048,'city3-graph-bounds');
  state.systems.socialGraph=graph;
+ // Each owner has already passed its complete native inverse. The combined
+ // graph needs its own inverse too: foreign retained sequence collisions or
+ // aggregate reputation limits must never be hidden by per-owner validity.
+ const retained=new Set(),allowed=new Set();
+ for(const slice of slices){
+  const layout=slice.layout,history={characterLibrary:layout.shared.characterLibrary,deletedCharacters:layout.shared.deletedCharacters};
+  for(const id of [...Object.keys(layout.people),...archivedResidentIds(history),...deletedResidentIds(history)])allowed.add(id);
+ }
+ for(const pair of Object.values(graph.pairs))for(const event of pair.events){
+  need(!retained.has(event.seq),'city3-social-receipt-collision');retained.add(event.seq);
+ }
+ same(graph,restoreSocialGraph(graph,graph.persons,null,{now:state.clock.minutes,allowed:[...allowed]}),'city3-social-combined-inverse');
  const directory=indexPopulationIdentities(identities,{activeDwellingId:parsed.binding.mapping.dwellingId,referenceIds:graph.persons,
   kinship:[...R.kinship,...(R.dormantKinship?.edges??[])]});
  same(sorted(directory.referenceOnlyIds),sorted(Object.keys(R.referenceOwner)),'city3-directory-references');
@@ -223,6 +232,12 @@ function assemble(slices,parsed,catalog){
  }
  jsonTree(state);need(JSON.stringify(state).length<=STATE_LIMIT,'city3-state-size');
  return state;
+}
+// External assembly keeps the historical import restriction. Current cold
+// composition is structural validation, never evidence of native execution.
+function assembleInitial(slices,parsed,catalog){
+ need(slices.filter(s=>s.state.systems.socialGraph.nextSeq>1).length<=1,'city3-social-history-collision');
+ return compose(slices,parsed,catalog);
 }
 function lower(state,hid){
  const h=state.households[hid],a=addressOf(state,hid),R=state.registry,p=h.projection;
@@ -325,7 +340,7 @@ function checkState(state,parsed,catalog,topology,reuse=null){
   if(hid===origin)slices.push(originSlice(parsed,old));
   else slices.push({address,...ok(restoreDetachedOwnerSlice(old,catalog,address,topology))});
  }
- const canonical=assemble(slices,parsed,catalog);
+ const canonical=compose(slices,parsed,catalog);
  same(state,canonical,'city3-partition-inverse');
  // Structural validity alone cannot admit a visitor or reserved route
  // through another household's private lot.
@@ -342,7 +357,7 @@ export function assembleCityOwnerState(sourceBytes,topology,{catalog=topology?.c
   const parsed=selected(sourceBytes,topology),first=originSlice(parsed);
   need(Array.isArray(neighbors),'city3-neighbors');
   const slices=[first,...neighbors.map(n=>{need(exact(n,['address','bytes']),'city3-neighbor-shape');return {address:copy(n.address),...ok(partitionDetachedOwnerSlice(n.bytes,catalog,n.address,topology))};})];
-  const state=assemble(slices,parsed,catalog),checked=checkState(state,parsed,catalog,topology);
+  const state=assembleInitial(slices,parsed,catalog),checked=checkState(state,parsed,catalog,topology);
   for(const slice of slices)same(checked.layouts[slice.address.householdId],slice.layout,'city3-native-inverse');
   return Object.freeze({ok:true,state:checked.state,bytes:JSON.stringify(checked.state)});
  });
@@ -351,6 +366,24 @@ export function assembleCityOwnerState(sourceBytes,topology,{catalog=topology?.c
  * and trusted spatial inverse. Structural validity is NOT save provenance. */
 export function restoreCityOwnerState(sourceBytes,candidateBytes,topology,catalog=topology?.catalog){
  return guarded(()=>checkState(decode(candidateBytes),selected(sourceBytes,topology),catalog,topology));
+}
+function oneOriginSocialPredecessor(previous,parsed){
+ const floor=parsed.envelope.state.systems.socialGraph.nextSeq,current=previous.state.systems.socialGraph.nextSeq;
+ need(Number.isSafeInteger(floor)&&floor>=1&&current>=floor,'city3-social-origin-floor');
+ for(const [hid,layout] of Object.entries(previous.layouts))if(hid!==previous.state.control.householdId){
+  const counter=layout.shared.socialGraph.nextSeq;
+  need((counter===1||counter>=floor)&&counter<=current,'city3-social-origin-floor');
+  assertNativeSocialOriginFloor(layout,floor);
+ }
+ return freeze({ok:true,originFloor:floor,currentCounter:current});
+}
+/** Read-only eligibility discriminator. Its data result grants no preview,
+ * native-output provenance, selected session, root or write authority. */
+export function qualifyCity3OrdinarySocialPredecessor(sourceBytes,previousStateBytes,topology,catalog=topology?.catalog){
+ return guarded(()=>{
+  const parsed=selected(sourceBytes,topology),previous=checkState(decode(previousStateBytes),parsed,catalog,topology);
+  return oneOriginSocialPredecessor(previous,parsed);
+ });
 }
 export function prepareCityOwnerMigration(sourceBytes,topology){
  return assembleCityOwnerState(sourceBytes,topology);
@@ -404,7 +437,7 @@ function projectCheckedOwnerLayouts(parsed,previous,layouts,topology,catalog,sta
   same(slice.layout,layout,'city3-projected-native-inverse');
   slices.push(slice);
  }
- const state=assemble(slices,parsed,catalog);
+ const state=compose(slices,parsed,catalog);
  const reuse=stats?{slices:new Map(slices.map(s=>[s.address.householdId,s])),reused:0,cold:0}:null;
  const validated=checkState(state,parsed,catalog,topology,reuse);
  for(const hid of ids)same(validated.layouts[hid],layouts[hid],'city3-projected-native-inverse');
@@ -448,7 +481,7 @@ export function projectCity3DraftResidence(sourceBytes,previousStateBytes,topolo
    slices.push({address:existing,...ok(restoreDetachedOwnerSlice(lower(old,hid),catalog,existing,topology))});
   }
   slices.push({address,...ok(partitionDetachedOwnerSlice(built.bytes,catalog,address,topology))});
-  const checked=checkState(assemble(slices,parsed,catalog),parsed,catalog,topology);
+  const checked=checkState(compose(slices,parsed,catalog),parsed,catalog,topology);
   for(const hid of Object.keys(old.households))same(checked.layouts[hid],hid===origin?layout:previous.layouts[hid],'city3-residence-existing-owner-changed');
   same(checked.layouts[address.householdId],built.layout,'city3-residence-new-owner-inverse');
   const next=checked.state;
@@ -495,7 +528,7 @@ export function projectCity3CompactDraftJoin(sourceBytes,previousStateBytes,topo
    else if(hid===target)slices.push({address:a,...ok(partitionDetachedOwnerSlice(built.bytes,catalog,a,topology))});
    else slices.push({address:a,...ok(restoreDetachedOwnerSlice(lower(old,hid),catalog,a,topology))});
   }
-  const checked=checkState(assemble(slices,parsed,catalog),parsed,catalog,topology),next=checked.state;
+  const checked=checkState(compose(slices,parsed,catalog),parsed,catalog,topology),next=checked.state;
   for(const hid of Object.keys(old.households))same(checked.layouts[hid],hid===origin?source:hid===target?built.layout:previous.layouts[hid],'city3-join-native-inverse');
   for(const key of ['clock','control','catalog','dwellings','lots'])same(old[key],next[key],'city3-join-fixed-'+key);
   same(sorted(Object.keys(old.households)),sorted(Object.keys(next.households)),'city3-join-owner-set');
