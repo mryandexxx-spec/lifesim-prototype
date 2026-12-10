@@ -1,0 +1,189 @@
+name: WORLD-04 compact native manual qualification
+on:
+  push:
+    branches: [diagnostic/world-04-compact-manual-r1]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [owner, compact, career, native, manual, physical]
+    env:
+      WORLD_GROUP: ${{ matrix.group }}
+      WORLD_M2_RECEIPTS: ${{ runner.temp }}/manual.json
+      WORLD_M2_RECOVERY_RECEIPTS: ${{ runner.temp }}/recovery.json
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'c087fec3aa0f9f9cd171584b333d8c7145b2e731'
+          fetch-depth: 24
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Exact candidate identity and source contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'c087fec3aa0f9f9cd171584b333d8c7145b2e731'
+          test "$(git rev-parse 'HEAD^{tree}')" = 'f07c15165f57aece98e9e7eca70dc869b142af73'
+          test "$(git rev-parse HEAD^)" = 'c28698d16f3bfcdf8af51eca5712b7c6516f332c'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git merge-base --is-ancestor 5fda55124eca0d082f60afa6078d8586b0f8d2d4 HEAD
+          test "$(node --version)" = v22.23.5
+          node scripts/ci-guard.mjs
+          node --check src/construction.js
+          node --check src/navigation.js
+          node --check src/independent-migration-stage.js
+          node --check src/resident-activity-runtime.js
+          node --check src/city/city3-owner-state.js
+          node --check src/city/persistence-session.js
+          node --check tests/construction-segment-navigation.test.js
+          node --check tests/world-04-compact-manual.test.js
+          node --check tests/world-04-compact-recovery.test.js
+          node --check tests/world-04-compact-manual-fixture.mjs
+      - name: Install existing locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Frozen source-linked cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$WORLD_GROUP" = owner ]; then
+            timeout 160s node --test --test-concurrency=1 --test-reporter=tap tests/world-04-b1-owner-state.test.js | tee "$RUNNER_TEMP/qualification.tap"
+          elif [ "$WORLD_GROUP" = compact ]; then
+            timeout 160s node --test --test-concurrency=1 --test-reporter=tap tests/world-04-compact-join.test.js | tee "$RUNNER_TEMP/qualification.tap"
+          elif [ "$WORLD_GROUP" = career ]; then
+            timeout 160s node --test --test-concurrency=1 --test-reporter=tap tests/world-04-b3-owner-binding.test.js | tee "$RUNNER_TEMP/qualification.tap"
+          elif [ "$WORLD_GROUP" = manual ]; then
+            test ! -e "$WORLD_M2_RECEIPTS"
+            test ! -e "$WORLD_M2_RECOVERY_RECEIPTS"
+            timeout 160s node --test --test-concurrency=1 --test-reporter=tap tests/world-04-compact-manual.test.js tests/world-04-compact-recovery.test.js | tee "$RUNNER_TEMP/qualification.tap"
+          elif [ "$WORLD_GROUP" = physical ]; then
+            timeout 160s node --test --test-concurrency=1 --test-reporter=tap --test-name-pattern='^(?:WORLD-04 fan |real CAS auto-table command, portion and dish once on native ticks$|real pool admission, wet ticks and safe exit for the same CAS owner$|native addressed talk with actual rendezvous and graph receipt observation$)' tests/world-02-b2-phases.test.js tests/world-04-fan-phase.test.js | tee "$RUNNER_TEMP/qualification.tap"
+          else
+            timeout 160s bash -euo pipefail -c '
+              node --test --test-concurrency=1 --test-reporter=tap tests/construction-segment-navigation.test.js tests/navigation.test.js tests/f5a-navigation.test.js tests/f5a-construction.test.js tests/f5b2-openings.test.js tests/f5b3-starter-native.test.js tests/world-02-native-lot.test.js tests/world-04-b2c-geometry.test.js tests/furniture-navigation-owner.test.js tests/pool-dry-navigation.test.js
+              node --test --test-concurrency=1 --test-reporter=tap --test-name-pattern="^QSK-07: (?!eight-day )" tests/qsk-07-fairness.test.js
+              node --test --test-concurrency=1 --test-reporter=tap --test-name-pattern="^(?:CAS-01\\.4 (?:A\\* movement|distant route|running action survives)|extra resident walks around a stationary peer )" tests/cas-01-4-runtime.test.js
+            ' | tee "$RUNNER_TEMP/qualification.tap"
+          fi
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const group=process.env.WORLD_GROUP;
+          const titles=p=>Array.from(fs.readFileSync('tests/'+p+'.test.js','utf8').matchAll(/^test\('([^']+)',/gm),m=>m[1]);
+          const byGroup={owner:['world-04-b1-owner-state'],compact:['world-04-compact-join'],career:['world-04-b3-owner-binding'],manual:['world-04-compact-manual','world-04-compact-recovery'],physical:['world-02-b2-phases','world-04-fan-phase'],native:['construction-segment-navigation','navigation','f5a-navigation','f5a-construction','f5b2-openings','f5b3-starter-native','world-02-native-lot','world-04-b2c-geometry','furniture-navigation-owner','pool-dry-navigation','qsk-07-fairness','cas-01-4-runtime']};
+          const select=n=>group==='physical'?/^(?:WORLD-04 fan |real CAS auto-table command, portion and dish once on native ticks$|real pool admission, wet ticks and safe exit for the same CAS owner$|native addressed talk with actual rendezvous and graph receipt observation$)/.test(n):group==='native'&&n.startsWith('QSK-07: ')?!n.startsWith('QSK-07: eight-day '):group==='native'&&titles('cas-01-4-runtime').includes(n)?/^(?:CAS-01\.4 (?:A\* movement|distant route|running action survives)|extra resident walks around a stationary peer )/.test(n):true;
+          const expected=byGroup[group].flatMap(titles).filter(select);
+          const counts={owner:51,compact:5,career:8,native:81,manual:6,physical:8};
+          assert.equal(expected.length,counts[group]);
+          const tap=fs.readFileSync(process.env.RUNNER_TEMP+'/qualification.tap','utf8');
+          const actual=Array.from(tap.matchAll(/^(ok|not ok) \d+ - (.+)$/gm),m=>{assert.equal(m[1],'ok',m[2]);assert.ok(!m[2].includes('# SKIP'));return m[2];});
+          assert.deepEqual(actual.sort(),expected.sort());assert.equal(new Set(actual).size,actual.length);
+          for(const key of ['fail','cancelled','skipped','todo']){
+            const matches=Array.from(tap.matchAll(new RegExp('^# '+key+' (\\d+)$','gm')),m=>Number(m[1]));
+            assert.equal(matches.length,group==='native'?3:1);assert.ok(matches.every(n=>n===0));
+          }
+          if(group==='manual'){
+            const a=JSON.parse(fs.readFileSync(process.env.WORLD_M2_RECEIPTS)),b=JSON.parse(fs.readFileSync(process.env.WORLD_M2_RECOVERY_RECEIPTS));
+            assert.equal(a.receipts.length,19);assert.ok(a.receipts.every(r=>r.ok));
+            const parked=a.receipts.filter(r=>r.name==='park/birch-court/4/bed');assert.equal(parked.length,1);
+            for(const k of ['continuous','cold']){assert.equal(parked[0][k].nativeOutcome,'parked');assert.equal(parked[0][k].allVacatesComplete,false);}
+            assert.equal(a.totals.fullBranches,38);assert.equal(a.totals.shortBranches,35);assert.ok(a.totals.quanta<=29196);
+            assert.equal(b.fullBranches,2);assert.equal(b.nativeQuanta,350);assert.equal(b.completed,true);assert.equal(b.operations.length,1);
+            console.log('WORLD_MANUAL_POLICY_RECEIPT '+JSON.stringify({primary:20,full:40,short:a.totals.shortBranches,nativeQuanta:a.totals.quanta+b.nativeQuanta,guardedPark:1,explicitRecovery:1,automaticVacateClaim:false}));
+          }
+          console.log('WORLD_MANUAL_CI_RECEIPT '+JSON.stringify({group,code:'c087fec3aa0f9f9cd171584b333d8c7145b2e731',count:actual.length,titles:actual}));
+          JS
+          test -z "$(git status --porcelain --untracked-files=all)"
+      - name: Preserve actual qualification artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: world-manual-${{ matrix.group }}
+          path: |
+            ${{ runner.temp }}/qualification.tap
+            ${{ runner.temp }}/manual.json
+            ${{ runner.temp }}/recovery.json
+          if-no-files-found: warn
+  mobile-smoke:
+    needs: qualify
+    timeout-minutes: 7
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      WORLD02_C_CORPUS_DIR: ${{ github.workspace }}/.world02-c-corpus
+      WORLD02_C_CORPUS_SHA256: '43ec445b67e7a78ec3dc0ae2e94794f39fdef888843d3af366259470d5537ede'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'c087fec3aa0f9f9cd171584b333d8c7145b2e731'
+          fetch-depth: 24
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Exact production source and preserved public smoke input
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          test "$(git rev-parse HEAD)" = 'c087fec3aa0f9f9cd171584b333d8c7145b2e731'
+          test "$(git rev-parse 'HEAD^{tree}')" = 'f07c15165f57aece98e9e7eca70dc869b142af73'
+          test "$(git rev-parse HEAD^)" = 'c28698d16f3bfcdf8af51eca5712b7c6516f332c'
+          git merge-base --is-ancestor 5fda55124eca0d082f60afa6078d8586b0f8d2d4 HEAD
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(node --version)" = v22.23.5
+          node scripts/ci-guard.mjs
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48404911306
+          name: world-02-c-corpus-1af0ccc6530c3f49205b31ca62484bcf2bc402ac-43ec445b67e7a78ec3dc0ae2e94794f39fdef888843d3af366259470d5537ede-a1
+          path: .world02-c-corpus
+      - name: Verify original immutable bytes without regeneration
+        run: |
+          set -euo pipefail
+          node scripts/world-02-c-prepare.mjs --verify --out .world02-c-corpus
+          chmod -R a-w .world02-c-corpus
+      - name: Prepare existing PlayCanvas browser runtime
+        run: |
+          set -euo pipefail
+          python3 scripts/stage-furniture-a2.py
+          timeout 120s npm ci --ignore-scripts --no-audit --no-fund
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
+          mkdir -p vendor
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
+          python3 -m http.server 8765 --bind 127.0.0.1 >"$RUNNER_TEMP/world-manual-http.log" 2>&1 &
+          sleep 3
+      - name: Existing real PlayCanvas boot touch HUD save reload and native-refusal smoke
+        run: |
+          set -euo pipefail
+          timeout --kill-after=5s 60s node tests/ci-lean-browser-smoke.mjs
+          git diff --exit-code -- src tests scripts .agents package.json package-lock.json
+      - name: Preserve actual browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: world-manual-mobile-smoke
+          path: |
+            artifacts/ci-boot/
+            ${{ runner.temp }}/world-manual-http.log
+          if-no-files-found: warn
