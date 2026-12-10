@@ -34,8 +34,12 @@ export async function initialLineageSource(t){
 // Genuine profile/migration/residence commands, ZERO simulation ticks.
 // Optional originCounter is explicitly synthetic selected-City2 allocator metadata.
 // It does not add receipts/proofs, alter poses/needs or claim evicted history.
-export async function citySocialLineageFixture(t,{originCounter=1}={}){
- let root=loadHousehold(copy(newHousehold('2026-11-23')));
+export async function citySocialLineageFixture(t,{originCounter=1,startMinutes=480}={}){
+ // Test-only fresh initial clock, before native normalization or profiles.
+ // No played-save clock jump; the default480 recipe remains byte-exact.
+ assert.ok(startMinutes===480||startMinutes===1439.9);
+ const seed=copy(newHousehold('2026-11-23'));seed.minutes=startMinutes;
+ let root=loadHousehold(seed);
  setHouseholdAutonomy(root,false);
  const ids=[];
  for(let i=0;i<5;i++){
@@ -86,8 +90,9 @@ export async function citySocialLineageFixture(t,{originCounter=1}={}){
   assert.equal(Object.keys(layout.shared.world.outdoors.gardens??{}).length,0);
   return {address,layout,bytes,ids:Object.keys(layout.people),inputHash:hash(bytes)};
  });
+ const preparationStorage={calls:copy(storage.calls),boundWrites:storage.boundWrites(),sourceWrites:storage.sourceWrites()};
  storage.arm();
- return {owners,ids,predecessor,source:original,selected,cityState:state,storage,options,session:cold,layouts:parsed.layouts,
+ return {owners,ids,predecessor,source:original,selected,cityState:state,storage,options,session:cold,layouts:parsed.layouts,preparationStorage,
   unchanged(){
    assert.equal(storage.pair().source,original);assert.equal(storage.pair().bound,predecessor);
    assert.equal(storage.boundWrites(),0);assert.equal(storage.sourceWrites(),0);
