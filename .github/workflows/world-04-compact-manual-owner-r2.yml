@@ -1,0 +1,170 @@
+name: WORLD-04 exact owner banks and browser qualification
+on:
+  push:
+    branches: [diagnostic/world-04-compact-manual-owner-r2]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [base, step, sequence, rollover, durable]
+    env:
+      WORLD_GROUP: ${{ matrix.group }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'c087fec3aa0f9f9cd171584b333d8c7145b2e731'
+          fetch-depth: 24
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Exact candidate identity and source contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'c087fec3aa0f9f9cd171584b333d8c7145b2e731'
+          test "$(git rev-parse 'HEAD^{tree}')" = 'f07c15165f57aece98e9e7eca70dc869b142af73'
+          test "$(git rev-parse HEAD^)" = 'c28698d16f3bfcdf8af51eca5712b7c6516f332c'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git merge-base --is-ancestor 5fda55124eca0d082f60afa6078d8586b0f8d2d4 HEAD
+          test "$(node --version)" = v22.23.5
+          node scripts/ci-guard.mjs
+          node --check src/construction.js
+          node --check src/navigation.js
+          node --check src/independent-migration-stage.js
+          node --check src/resident-activity-runtime.js
+          node --check src/city/city3-owner-state.js
+          node --check src/city/persistence-session.js
+          node --check tests/construction-segment-navigation.test.js
+          node --check tests/world-04-compact-manual.test.js
+          node --check tests/world-04-compact-recovery.test.js
+          node --check tests/world-04-compact-manual-fixture.mjs
+      - name: Install existing locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Frozen exhaustive disjoint owner bank
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const names=Array.from(fs.readFileSync('tests/world-04-b1-owner-state.test.js','utf8').matchAll(/^test\('([^']+)',/gm),m=>m[1]);
+          const specs=[
+            ['base','^WORLD-04 (?:B1 |B2b\\.[23] |B2c\\.[3-8] )',34],
+            ['step','^WORLD-04 B2c\\.(?:9|10) ',5],
+            ['sequence','^WORLD-04 B2c\\.(?:11|12|13|14|15|16) ',7],
+            ['rollover','^WORLD-04 B2c\\.(?:17|18|19) ',3],
+            ['durable','^WORLD-04 B2c\\.(?:20|21) ',2]
+          ];
+          assert.equal(names.length,51);assert.equal(new Set(names).size,51);
+          for(const [g,p,n] of specs)assert.equal(names.filter(s=>new RegExp(p).test(s)).length,n,g);
+          for(const name of names)assert.equal(specs.filter(([,p])=>new RegExp(p).test(name)).length,1,name);
+          const [group,pattern,count]=specs.find(([g])=>g===process.env.WORLD_GROUP),selected=names.filter(s=>new RegExp(pattern).test(s));
+          const plan={group,pattern,count,selected,code:'c087fec3aa0f9f9cd171584b333d8c7145b2e731'};
+          fs.writeFileSync(process.env.RUNNER_TEMP+'/owner-plan.json',JSON.stringify(plan));
+          console.log('WORLD_MANUAL_OWNER_PLAN '+JSON.stringify(plan));
+          JS
+          pattern="$(node -p "require(process.env.RUNNER_TEMP+'/owner-plan.json').pattern")"
+          timeout 160s node --test --test-concurrency=1 --test-reporter=tap --test-name-pattern="$pattern" tests/world-04-b1-owner-state.test.js | tee "$RUNNER_TEMP/qualification.tap"
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const plan=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+'/owner-plan.json','utf8'));
+          const tap=fs.readFileSync(process.env.RUNNER_TEMP+'/qualification.tap','utf8');
+          const passed=Array.from(tap.matchAll(/^(ok|not ok) \d+ - (.+)$/gm),m=>{assert.equal(m[1],'ok',m[2]);assert.ok(!m[2].includes('# SKIP'));return m[2];});
+          assert.deepEqual(passed.sort(),plan.selected.sort());assert.equal(new Set(passed).size,plan.count);
+          for(const key of ['fail','cancelled','skipped','todo'])assert.match(tap,new RegExp('^# '+key+' 0$','m'));
+          console.log('WORLD_MANUAL_OWNER_RECEIPT '+JSON.stringify({...plan,passed:passed.length}));
+          JS
+          test -z "$(git status --porcelain --untracked-files=all)"
+      - name: Preserve owner bank artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: world-manual-owner-${{ matrix.group }}
+          path: |
+            ${{ runner.temp }}/owner-plan.json
+            ${{ runner.temp }}/qualification.tap
+          if-no-files-found: warn
+  mobile-smoke:
+    needs: qualify
+    timeout-minutes: 7
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      WORLD02_C_CORPUS_DIR: ${{ github.workspace }}/.world02-c-corpus
+      WORLD02_C_CORPUS_SHA256: '43ec445b67e7a78ec3dc0ae2e94794f39fdef888843d3af366259470d5537ede'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'c087fec3aa0f9f9cd171584b333d8c7145b2e731'
+          fetch-depth: 24
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Exact production source and preserved public smoke input
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          test "$(git rev-parse HEAD)" = 'c087fec3aa0f9f9cd171584b333d8c7145b2e731'
+          test "$(git rev-parse 'HEAD^{tree}')" = 'f07c15165f57aece98e9e7eca70dc869b142af73'
+          test "$(git rev-parse HEAD^)" = 'c28698d16f3bfcdf8af51eca5712b7c6516f332c'
+          git merge-base --is-ancestor 5fda55124eca0d082f60afa6078d8586b0f8d2d4 HEAD
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(node --version)" = v22.23.5
+          node scripts/ci-guard.mjs
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48404911306
+          name: world-02-c-corpus-1af0ccc6530c3f49205b31ca62484bcf2bc402ac-43ec445b67e7a78ec3dc0ae2e94794f39fdef888843d3af366259470d5537ede-a1
+          path: .world02-c-corpus
+      - name: Verify original immutable bytes without regeneration
+        run: |
+          set -euo pipefail
+          node scripts/world-02-c-prepare.mjs --verify --out .world02-c-corpus
+          chmod -R a-w .world02-c-corpus
+      - name: Prepare existing PlayCanvas browser runtime
+        run: |
+          set -euo pipefail
+          python3 scripts/stage-furniture-a2.py
+          timeout 120s npm ci --ignore-scripts --no-audit --no-fund
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
+          mkdir -p vendor
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
+          python3 -m http.server 8765 --bind 127.0.0.1 >"$RUNNER_TEMP/world-manual-http.log" 2>&1 &
+          sleep 3
+      - name: Existing real PlayCanvas boot touch HUD save reload and native-refusal smoke
+        run: |
+          set -euo pipefail
+          timeout --kill-after=5s 60s node tests/ci-lean-browser-smoke.mjs
+          git diff --exit-code -- src tests scripts .agents package.json package-lock.json
+      - name: Preserve actual browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: world-manual-mobile-smoke
+          path: |
+            artifacts/ci-boot/
+            ${{ runner.temp }}/world-manual-http.log
+          if-no-files-found: warn
