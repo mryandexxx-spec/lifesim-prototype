@@ -11,6 +11,10 @@ import {parkQueuedHead} from '../src/action-queue.js';
 import {compactSocialFixture,nativeSocialOracle,copy,ok,raw,hash,topology} from './world-04-compact-social-fixture.mjs';
 
 const report={qualification:'LOCAL_COMPACT_ORDINARY_SOCIAL_ONLY',quanta:0,branches:0,probes:0,fixtures:[],cases:[]};
+const INPUT_SEAL={originalHash:'489351ca257d687d812d4524d945ffd0555de9427dcf31149176222658c5c4eb',
+ predecessorHash:'e5c5f36513579a6fd250e18a61a5458c5f65b1cccaeaaf1082d82491205c93ac',owners:[
+  {lotId:'sage-cottage',inputHash:'379c9c5079b4e9502e8e91e425033096fe9938001e249519ff0563e9bbdbba7b'},
+  {lotId:'birch-court',inputHash:'b0616ad58b0f4ce86aad73e7a968260edc5cabe886b2b7a1c87adaf6d1314290'}]};
 const save=()=>{if(process.env.WORLD_M3_RECEIPTS)writeFileSync(process.env.WORLD_M3_RECEIPTS,JSON.stringify(report,null,2));};
 const no=(r,label)=>assert.equal(r?.ok,false,label);
 const events=layout=>Object.values(layout.shared.socialGraph.pairs).flatMap(p=>p.events).sort((a,b)=>a.seq-b.seq);
@@ -69,7 +73,9 @@ function pair(f,{maximumSteps=500,label='native-pair'}={}){
  };
 }
 async function fixture(t){
- const f=await compactSocialFixture(t);report.fixtures.push({predecessor:f.predecessor,source:f.source,owners:f.owners,waitingId:f.ids[4]});save();return f;
+ const f=await compactSocialFixture(t),seal={originalHash:hash(f.source),predecessorHash:hash(f.predecessor),owners:f.owners.map(x=>({lotId:x.address.lotId,inputHash:x.inputHash}))};
+ report.fixtures.push({predecessor:f.predecessor,source:f.source,owners:f.owners,waitingId:f.ids[4],seal});save();
+ assert.deepEqual(seal,INPUT_SEAL,'exact native inputs captured before any social quantum');return f;
 }
 
 test('WORLD-04 M3 actual durable compact pairs complete native talk and reverse argue with full cold outputs',async t=>{
@@ -143,18 +149,28 @@ test('WORLD-04 M3 ordinary transport rejects foreign intents and keeps older exe
     ['unknown-session',l=>{l.shared.additionalSocial.unknown=true;}],
     ...['automatic','familyIntent','familyPlan','companyIntent','physicalPlan','shared','conversation'].map(key=>[key,l=>{l.shared.additionalSocial[key]=key==='automatic'||key==='companyIntent'?true:{};}]),
     ['root-autonomy',l=>{l.autonomyEnabled=true;}],['actor-autonomy',l=>{l.people[a].actor.autonomy.enabled=true;}],
+    ['branch-action',l=>{l.shared.additionalSocial.actionId='friend.confide';}],
     ['foreign-partner',l=>{l.shared.additionalSocial.partner=input.ids[4];}],['self-partner',l=>{l.shared.additionalSocial.partner=a;}],
     ['elapsed',l=>{l.shared.additionalSocial.elapsed=1000000;}],['future-created',l=>{l.shared.additionalSocial.createdAt=l.clock.minutes+1;}],
     ['out-of-world',l=>{l.people[a].actor.position={x:999,z:999};}],
     ['simultaneous-personal',l=>{l.people[a].actor.action={id:'move',phase:'walking',elapsed:0,automatic:false,x:0,z:1.5};}],
     ['duplicate-active-queue-seq',l=>{l.shared.actionQueues.byResident[a].push({seq:l.shared.additionalSocial.seq,type:'social',actionId:'talk',targetId:b});}]
    ];
-   for(const [name,edit] of mutations){const l=copy(active.layout);edit(l);const result=validateCompactOwnerCheckpointBytes(raw(l),{topology,address:f.address});record.refusals.push({name,result});save();no(result,name);}
+   const cohortRefusals=new Set(['unknown-session','automatic','familyIntent','familyPlan','companyIntent','physicalPlan','shared','conversation','root-autonomy','actor-autonomy','branch-action','foreign-partner','self-partner','simultaneous-personal','duplicate-active-queue-seq']);
+   for(const [name,edit] of mutations){
+    const l=copy(active.layout);edit(l);const result=validateCompactOwnerCheckpointBytes(raw(l),{topology,address:f.address});
+    record.refusals.push({name,result});save();no(result,name);
+    if(cohortRefusals.has(name))assert.equal(result.reason,'checkpoint-compact-social-scope',name);
+   }
    for(const [name,edit] of [
     ['unknown-command',l=>{l.shared.actionQueues.byResident[a][0].unknown=true;}],
     ['mixed-manual',l=>{l.shared.actionQueues.byResident[a][0]={seq:1,type:'move',x:0,z:1.5};l.shared.actionQueues.byResident[b].push({seq:2,type:'social',actionId:'talk',targetId:a});l.shared.actionQueues.nextSeq=3;}],
     ['branch-command',l=>{l.shared.actionQueues.byResident[a][0].type='branch';l.shared.actionQueues.byResident[a][0].actionId='friend.confide';}]
-   ]){const l=copy(queued.layout);edit(l);const result=validateCompactOwnerCheckpointBytes(raw(l),{topology,address:f.address});record.refusals.push({name,result});save();no(result,name);}
+   ]){
+    const l=copy(queued.layout);edit(l);const result=validateCompactOwnerCheckpointBytes(raw(l),{topology,address:f.address});
+    record.refusals.push({name,result});save();no(result,name);
+    assert.equal(result.reason,name==='branch-command'?'checkpoint-compact-manual-scope':'checkpoint-compact-social-scope',name);
+   }
    while(snapshot().steps<25)advance();
    const end=snapshot();no(stepAlias());no(stepAlias());assert.equal(snapshot().bytes,end.bytes);
    ok(w.close());no(stepAlias());no(w.snapshot());assert.equal(w.dispose(),false);
