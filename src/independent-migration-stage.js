@@ -759,7 +759,7 @@ export function beginCompactSocialQualification(raw,{topology,address,maximumSte
   const context=Object.freeze({...topology,mapping:freezeCheckpointLayout(copy(topology.mapping))}),owner=freezeCheckpointLayout(copy(address));
   let read=readCompactOwnerCheckpoint(raw,{topology:context,address:owner});
   if(!read.ok)return read;
-  let root=read.root;
+  let root=read.root,geometry=read.geometry;
   const before=read.proof.layout,s=before.shared,ids=Object.keys(before.people);
   // Garden growth belongs to a later local-domain qualification. The
   // disclosed fresh compact fixture has no garden records to advance.
@@ -769,7 +769,7 @@ export function beginCompactSocialQualification(raw,{topology,address,maximumSte
    before.clock.minutes+maximumSteps*.3<=10000000,'checkpoint-compact-social-qualification-scope');
   read=null;
   let steps=0,busy=false;
-  function dispose(){root=null;}
+  function dispose(){root=null;geometry=null;}
   function run(fn){
    if(!root||busy)return fail('checkpoint-compact-social-retired-or-busy');
    busy=true;
@@ -783,10 +783,8 @@ export function beginCompactSocialQualification(raw,{topology,address,maximumSte
   })};}
   function snapshot(){
    const layout=snapshotIndependentHousehold(root),bytes=JSON.stringify({kind:CHECKPOINT_KIND,schema:1,layout});
-   const checked=validateCompactOwnerCheckpointBytes(bytes,{topology:context,address:owner});
-   assert(checked.ok,checked.reason||'checkpoint-compact-social-output');
+   assert(bytes.length<=LIMIT,'checkpoint-size');
    assert(compactOrdinarySocialScope(layout),'checkpoint-compact-social-output-scope');
-   nativeEqual(layout,checked.layout,'compact-social-inverse');
    for(const key of ['selectedId','activeDwellingId','nextResidentSerial','linksByResident','kinship','autonomyEnabled'])
     nativeEqual(before[key],layout[key],'compact-social-fixed-'+key);
    for(const key of ['world','shop','financialHistory','inventory','careerSystem','recruitmentSystem'])
@@ -795,7 +793,14 @@ export function beginCompactSocialQualification(raw,{topology,address,maximumSte
     nativeEqual(before.people[id].identity,layout.people[id].identity,'compact-social-identity');
     nativeEqual(before.people[id].visual,layout.people[id].visual,'compact-social-visual');
    }
-   return freezeCheckpointLayout({ok:true,qualificationOnly:true,layout:checked.layout,bytes,steps,observed:observe()});
+   // Ingress already proved the complete static world and its native
+   // routes. Reuse only that exact world/geometry pair; every personal,
+   // graph, queue and session field still gets the full native inverse.
+   nativeEqual(s.world,root.world,'compact-social-fixed-world');
+   assert(compactNativeLotView(geometry,root.world),'checkpoint-compact-world-context');
+   const restored=snapshotIndependentHousehold(restoreNativeCheckpoint(layout,null,null,null,root.world));
+   nativeEqual(layout,restored,'compact-social-inverse');
+   return freezeCheckpointLayout({ok:true,qualificationOnly:true,layout:freezeCheckpointLayout(restored),bytes,steps,observed:observe()});
   }
   const workset=Object.freeze({
    enqueue(initiator,partner,actionId){
