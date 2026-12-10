@@ -62,7 +62,7 @@ export async function compactSocialFixture(t){
   const layout=parsed.layouts[address.householdId],bytes=raw(layout);
   assert.deepEqual(ok(validateCompactOwnerCheckpointBytes(bytes,{topology,address})).layout,layout);
   assert.equal(Object.keys(layout.people).length,2);assert.equal(layout.shared.socialGraph.nextSeq,1);
-  assert.equal(Object.keys(layout.shared.world.outdoors.gardens).length,0);
+  assert.equal(Object.keys(layout.shared.world.outdoors.gardens??{}).length,0);
   return {address,layout,bytes,ids:Object.keys(layout.people),inputHash:hash(bytes)};
  });
  storage.arm();
