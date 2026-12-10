@@ -6,6 +6,7 @@ import {copy,ok,raw,hash,topology,fixtures,WAVES} from './world-04-compact-manua
 const inputs=fixtures(),receipts=[],totals={quanta:0,fullBranches:0,shortBranches:0},no=(r,reason)=>{assert.equal(r?.ok,false);if(reason)assert.equal(r.reason,reason);};
 const FROZEN_INPUT_HASH='cef4d4e054ae46cedf56b723df8e52f18ebb56681f12127b526ba4b9817c38e0';
 assert.equal(hash(inputs),FROZEN_INPUT_HASH,'exact pre-experiment frozen native inputs');
+assert.equal(hash(inputs.map(({routes,...physical})=>physical)),'d63e41c3767a8c82763fe671a59cd69af192c3d0a3b5bbcd9a1a6553c2d166d6','original physical data commands and schedule unchanged');
 const idle=rows=>rows.every(r=>!r.action&&!r.pending.length&&!r.blocked.length);
 const careBlocked=(row,kind)=>row.blocked.filter(t=>t.type==='object'&&t.actionId===kind);
 function save(){if(process.env.WORLD_M2_RECEIPTS)writeFileSync(process.env.WORLD_M2_RECEIPTS,JSON.stringify({inputHash:hash(inputs),totals,receipts},null,2));}
@@ -138,7 +139,9 @@ test('WORLD-04 M2 cancellation scope refusals finite budget and explicit unsaved
   no(qualifyCompactLocalAction(queued.bytes,{topology,address:f.address,residentId:id,target:{lotId:f.lotId,kind:'furniture',id:f.care.sofa.targetInstanceId,actionId:'sofa',slot:null}}));
   no(beginDetachedCompactCareWorkset(queued.bytes,{topology,address:f.address}));
   for(const [advance,reason] of [[advanceCompactCareOwnerAtCityClock,'checkpoint-compact-step-scope'],[advanceCompactCareerOwnerAtCityClock,'checkpoint-compact-career-scope']])no(advance(queued.bytes,{topology,address:f.address,after:l.clock.minutes+.3,sportsWorld:copy(l.shared.sportsWorld)}),reason);
-  for(const change of [x=>{x.shared.actionQueues.byResident[id][0].unknown=true;},x=>{x.autonomyEnabled=true;},x=>{x.people[id].actor.autonomy.enabled=true;},x=>{x.shared.world.furniture.instances[0].x+=.1;},
+  const legal=copy(l);legal.shared.world.furniture.instances[0].x+=.1;
+  assert.deepEqual(ok(validateCompactOwnerCheckpointBytes(raw(legal),{topology,address:f.address})).layout,legal,'native-valid furniture placement remains valid');
+  for(const change of [x=>{x.shared.actionQueues.byResident[id][0].unknown=true;},x=>{x.autonomyEnabled=true;},x=>{x.people[id].actor.autonomy.enabled=true;},x=>{x.shared.world.construction.starterShell.east+=1;},
    x=>{x.shared.actionQueues.byResident[id][0]={...x.shared.actionQueues.byResident[id][0],actionId:'shower',showerSinging:true};}]){
    const bad=copy(l);change(bad);no(validateCompactOwnerCheckpointBytes(raw(bad),{topology,address:f.address}));
   }
