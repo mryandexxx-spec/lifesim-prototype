@@ -1084,22 +1084,45 @@ test('WORLD-04 B2c.8 active compact transport refuses unsupported intents and co
  const encode=layout=>JSON.stringify({kind:'mob-independent-checkpoint',schema:1,layout});
  const validate=layout=>validateCompactOwnerCheckpointBytes(encode(layout),{topology:top,address});
  assert.deepEqual(ok(validate(witness.midpoint)).layout,witness.midpoint);
- for(const edit of [
-  l=>{l.people[id].actor.action.id='fridge';},
-  l=>{l.people[id].actor.action.automatic=true;},
-  l=>{l.people[id].actor.action.targetInstanceId='home-toilet-1';},
-  l=>{l.people[id].actor.action.elapsed=999;},
-  l=>{l.people[id].actor.action.foreign=true;},
-  l=>{l.people[id].actor.position={x:12,z:0};},
-  l=>{l.people[id].actor.position=copy(witness.start);},
-  l=>{l.people[id].actor.action.phase='walking';},
-  l=>{l.shared.actionQueues.nextSeq=1;},
-  l=>{assert.ok(enqueueAction(l.shared.actionQueues,id,{type:'object',actionId:'sofa'}));}
+ // Shape validity alone has no known-predecessor watermark authority.
+ const minimum=copy(witness.midpoint);minimum.shared.actionQueues.nextSeq=1;
+ assert.deepEqual(ok(validate(minimum)).layout,minimum);
+ assert.deepEqual(ok(partitionDetachedOwnerSlice(encode(minimum),top.catalog,address,top)).layout,minimum);
+ const queued=copy(witness.midpoint),counter=queued.shared.actionQueues.nextSeq;
+ const sofa=queued.shared.world.furniture.instances.find(item=>item.prefabId==='sofa').instanceId;
+ const task=enqueueAction(queued.shared.actionQueues,id,{type:'object',actionId:'sofa',targetInstanceId:sofa});
+ assert.deepEqual(task,{seq:counter,type:'object',actionId:'sofa',targetInstanceId:sofa});
+ assert.equal(queued.shared.actionQueues.nextSeq,counter+1);
+ assert.deepEqual(queued.people[id].actor.action,witness.midpoint.people[id].actor.action);
+ assert.deepEqual(ok(validate(queued)).layout,queued);
+ assert.deepEqual(ok(partitionDetachedOwnerSlice(encode(queued),top.catalog,address,top)).layout,queued);
+ console.log('WORLD_B2C8_LEGAL_TRANSPORT '+JSON.stringify({minimumBytes:encode(minimum),queuedBytes:encode(queued)}));
+ for(const [name,edit] of [
+  ['wrong-action-target',l=>{l.people[id].actor.action.id='fridge';}],
+  ['automatic-action',l=>{l.people[id].actor.action.automatic=true;}],
+  ['foreign-target',l=>{l.people[id].actor.action.targetInstanceId='home-toilet-1';}],
+  ['elapsed',l=>{l.people[id].actor.action.elapsed=999;}],
+  ['unknown-action-field',l=>{l.people[id].actor.action.foreign=true;}],
+  ['outside-lot',l=>{l.people[id].actor.position={x:12,z:0};}],
+  ['away-from-using-contact',l=>{l.people[id].actor.position=copy(witness.start);}],
+  ['walking-with-using-elapsed',l=>{l.people[id].actor.action.phase='walking';}],
+  ['invalid-counter-zero',l=>{l.shared.actionQueues.nextSeq=0;}],
+  ['unsupported-tv-domain',l=>{assert.ok(enqueueAction(l.shared.actionQueues,id,{type:'object',actionId:'tv'}));}]
  ]){
   const corrupt=copy(witness.midpoint);edit(corrupt);
-  refused(validate(corrupt));
-  refused(partitionDetachedOwnerSlice(encode(corrupt),top.catalog,address,top));
+  const validation=validate(corrupt),partition=partitionDetachedOwnerSlice(encode(corrupt),top.catalog,address,top);
+  console.log('WORLD_B2C8_REFUSAL '+JSON.stringify({name,validation,partition}));
+  assert.equal(validation.ok,false,name);assert.equal(partition.ok,false,name);
+  if(name==='unsupported-tv-domain'){
+   assert.equal(validation.reason,'checkpoint-compact-manual-scope');
+   assert.equal(partition.reason,'checkpoint-compact-manual-scope');
+  }
  }
+ // A structurally valid local queue watermark may rise in this pure codec;
+ // the known predecessor then refuses a lower watermark without any write.
+ const raised=copy(state);raised.households[address.householdId].systems.actionQueues.nextSeq++;
+ const advanced=ok(prepareCity3CurrentEnvelope(bytes,JSON.stringify(raised),top));
+ refused(prepareCity3CurrentEnvelope(advanced.bytes,JSON.stringify(state),top),'city3-watermark-regressed');
  const paused=copy(witness.midpoint);paused.clock.paused=true;paused.runtimeClockByResident[id].paused=true;
  assert.deepEqual(ok(validate(paused)).layout,paused);
  assert.equal(s.state,state);assert.equal(x.f.writes(),count);assert.equal(ok(s.exportBound()).text,bytes);
