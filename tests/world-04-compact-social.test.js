@@ -12,7 +12,7 @@ import {compactSocialFixture,nativeSocialOracle,copy,ok,raw,hash,topology} from 
 
 const report={qualification:'LOCAL_COMPACT_ORDINARY_SOCIAL_ONLY',quanta:0,branches:0,probes:0,fixtures:[],cases:[]};
 const INPUT_SEAL={originalHash:'489351ca257d687d812d4524d945ffd0555de9427dcf31149176222658c5c4eb',
- predecessorHash:'e5c5f36513579a6fd250e18a61a5458c5f65b1cccaeaaf1082d82491205c93ac',owners:[
+ cityStateHash:'89f9fd26de42899e703cf4130b7b2fc8ef16982ad7ed8149c777ac2b886b5428',owners:[
   {lotId:'sage-cottage',inputHash:'379c9c5079b4e9502e8e91e425033096fe9938001e249519ff0563e9bbdbba7b'},
   {lotId:'birch-court',inputHash:'b0616ad58b0f4ce86aad73e7a968260edc5cabe886b2b7a1c87adaf6d1314290'}]};
 const save=()=>{if(process.env.WORLD_M3_RECEIPTS)writeFileSync(process.env.WORLD_M3_RECEIPTS,JSON.stringify(report,null,2));};
@@ -73,8 +73,14 @@ function pair(f,{maximumSteps=500,label='native-pair'}={}){
  };
 }
 async function fixture(t){
- const f=await compactSocialFixture(t),seal={originalHash:hash(f.source),predecessorHash:hash(f.predecessor),owners:f.owners.map(x=>({lotId:x.address.lotId,inputHash:x.inputHash}))};
- report.fixtures.push({predecessor:f.predecessor,source:f.source,owners:f.owners,waitingId:f.ids[4],seal});save();
+ const f=await compactSocialFixture(t),current=JSON.parse(f.predecessor),selected=JSON.parse(f.selected);
+ const seal={originalHash:hash(f.source),cityStateHash:hash(current.state),owners:f.owners.map(x=>({lotId:x.address.lotId,inputHash:x.inputHash}))};
+ // Each actual migration creates fresh lineage/epoch identities. Preserve
+ // their real bytes and binding, while freezing all native simulation data.
+ report.fixtures.push({predecessor:f.predecessor,predecessorHash:hash(f.predecessor),source:f.source,owners:f.owners,waitingId:f.ids[4],seal,
+  metadata:{current:current.meta,selected:selected.meta}});save();
+ assert.equal(current.meta.lineageId,selected.meta.lineageId);assert.equal(current.meta.epoch,selected.meta.epoch);
+ assert.equal(current.meta.generation,6);assert.equal(selected.meta.generation,1);
  assert.deepEqual(seal,INPUT_SEAL,'exact native inputs captured before any social quantum');return f;
 }
 
