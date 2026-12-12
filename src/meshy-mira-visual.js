@@ -19,7 +19,7 @@ import {createMeshyMusicController} from './meshy-music-runtime.js';
 import {createMeshyPaintingController} from './meshy-painting-runtime.js';
 
 import {createSkinnedSeatController} from './meshy-seat-runtime.js';
-import {MESHY_SEAT_RIG_PROFILE,playLegacyClipImmediately} from './meshy-visual-policy.js?v=1.2q';
+import {MESHY_SEAT_RIG_PROFILE,playLegacyClipImmediately,sampleLegacyWalk} from './meshy-visual-policy.js?v=1.2q';
 // Both GLBs use the same Mixamo bone names. These ankle-to-sole distances
 // come from Mira's skinned shoes in the last frame of Look_Back_and_Sit.
 const miraSeatProfile={...MESHY_SEAT_RIG_PROFILE,soleDrops:[.13940,.14058]};
@@ -292,7 +292,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
     get ready(){return state.ready;},
     get status(){return state.status;},
     get error(){return state.error;},
-    update({preferred=false,paused=false,walking=false,social=null,actionId=null,
+    update({preferred=false,paused=false,walking=false,dryWalk=null,social=null,actionId=null,
       sofaBusy=false,sofaWeight=0,seat=null,dt=0,hugFrame=null,kissFrame=null,
       bedBusy=false,bedFrame=null,platformBed=false,bedProgress=0,
       showerBusy=false,showerFrame=null,
@@ -568,6 +568,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
       }
       anim.speed=1;
       anim.playing=!paused;
+      if(walking&&dryWalk)sampleLegacyWalk(state,dryWalk);
       // The base-position writer runs even while paused. Restore the held
       // prep pose here as well as after Anim; never depend on event order.
       state.kitchenRuntime?.restorePaused?.();

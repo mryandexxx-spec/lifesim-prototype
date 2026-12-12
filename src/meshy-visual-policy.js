@@ -159,3 +159,17 @@ export function availableMeshClips(names) {
   const found = new Set(names);
   return REQUIRED_MESHY_CLIPS.every(name => found.has(name));
 }
+
+/** Anim and script postUpdate run before the game moves the display root.
+ * Evaluate this frame's distance now, then restore any carried hand pose.
+ * Only the entry crossfade consumes time. Never let wall time step the walk. */
+export function sampleLegacyWalk(state,walk){
+  const anim=state.model.anim,layer=anim.baseLayer;
+  anim.speed=0;
+  anim.playing=true;
+  if(layer.transitioning&&walk.elapsed>0)layer.update(walk.elapsed);
+  layer.activeStateCurrentTime=walk.cycle*state.walkDuration;
+  layer.update(0);
+  state.fridgeRuntime?.apply();
+  state.readingRuntime?.apply();
+}

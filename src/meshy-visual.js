@@ -4,7 +4,7 @@ import {createOutdoorMotion} from './outdoor-character-motion.js';
 import {canShowMeshy, meshClipFor, availableMeshClips,
   MESHY_ASSET_URL, meshPlacement,MESHY_SEAT_RIG_PROFILE,
   ALEX_GREETING_CLIP,alexGreetingClipTime,ALEX_ALTERNATE_IDLE_CLIP,
-  alexIdleClipFor,playLegacyClipImmediately} from './meshy-visual-policy.js?v=1.2q-tv1';
+  alexIdleClipFor,playLegacyClipImmediately,sampleLegacyWalk} from './meshy-visual-policy.js?v=1.2q-tv1';
 import {MESHY_SOFA_CLIP,meshySitClipTime,meshySofaOffset,meshySofaVerticalLift} from './meshy-sofa-pose.js';
 import {createSkinnedSeatController} from './meshy-seat-runtime.js';
 import {createMeshyFridgeController} from './meshy-fridge-runtime.js';
@@ -270,7 +270,7 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
     get ready(){return state.ready;},
     get status(){return state.status;},
     get error(){return state.error;},
-    update({preferred=false,paused=false,walking=false,social=null,actionId=null,
+    update({preferred=false,paused=false,walking=false,dryWalk=null,social=null,actionId=null,
       sofaBusy=false,sofaWeight=0,seat=null,seatMode='vertical',dt=0,
       bedBusy=false,bedFrame=null,platformBed=false,showerBusy=false,showerFrame=null,
       toiletBusy=false,toiletFrame=null,fridgeBusy=false,
@@ -583,6 +583,7 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
         state.model.setLocalPosition(state.base.x,state.base.y,state.base.z);
       }
       anim.playing=!paused;
+      if(walking&&dryWalk)sampleLegacyWalk(state,dryWalk);
       // The base-position writer runs even while paused. Restore the held
       // prep pose here as well as after Anim; never depend on event order.
       state.kitchenRuntime?.restorePaused?.();
