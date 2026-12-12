@@ -228,7 +228,7 @@ import {planRomanticEveningSofa,romanticEveningSofaFrame,
   romanticSofaSlotOffset} from './romantic-sofa-stage.js';
 import {meshVisualPreference,MESHY_VISUAL_KEY,meshSeatRuntimeSettings} from './meshy-visual-policy.js';
 import { createAnimationState,stepAnimation,applyCharacterAnimation } from './animations.js';
-import {WALK_PHASE_PER_METER,advanceVisualGait} from './locomotion.js';
+import {WALK_PHASE_PER_METER,advanceVisualGait,createLegacyDryWalk} from './locomotion.js';
 import {SOFA_LAYOUT,SOFA_POSE,SOFA_APPROACH} from './pose-config.js';
 import {createSofaTransition,advanceSofaTransition,sofaTransitionPose} from './sofa-transition.js';
 import {BED_SLOTS,BED_LAYOUT} from './bed-layout.js';
@@ -6067,6 +6067,11 @@ async function boot() {
     return {x:p?.x??0,y:p&&residentAtHome(game,id)?lotActorHeight(game.world,p):0,z:p?.z??0,yaw:0,pitch:0,roll:0};
   };
   const display=legacyRigPose('alex'),miraDisplay=legacyRigPose('mira');
+  const dryWalk={
+    alex:createLegacyDryWalk('alex',createA5DryTravel()),
+    mira:createLegacyDryWalk('mira',createA5DryTravel())
+  };
+  dryWalk.alex.reset(display);dryWalk.mira.reset(miraDisplay);
   const legacyScenePresence={alex:Boolean(sceneActor('alex')),mira:Boolean(sceneActor('mira'))};
   if(new URLSearchParams(location.search).get('pool')==='qa'){
     // Read-only WebGL QA: assert physical avatar roots against canonical poses.
@@ -6463,6 +6468,12 @@ async function boot() {
         (session.branchAction?.id==='romance.evening'&&
           (session.eveningStage||session.eveningSofa)&&session.partner===residentId));
   };
+  function legacyWalkRequested(id,action){
+    const pair=game.additionalSocial;
+    return (action?.phase==='walking'&&(action.id!=='hobby'||Boolean(readingRouteId(action))))||
+      socialWalkingFor(id)||residentWorkPhase(game,id)==='departing'||
+      (pair?.phase==='walking'&&(pair.initiator===id||pair.partner===id));
+  }
   const impossibleQueuedHead=(residentId,task)=>{
     if(!task)return null;
     if(task.type==='object'&&task.autoTable!==true&&
@@ -6746,6 +6757,7 @@ async function boot() {
     legacyCareOverflow.clear();
     socialWalkGuard=newSocialWalkGuard();lastRescueOverflowSeq=null;
     benchVisualTargets.alex=null;benchVisualTargets.mira=null;
+    for(const id of HOUSEHOLD_IDS)dryWalk[id].reset(residentRenderPoint(game,id));
     facing=0;gait=0;miraFacing=0;miraGait=0;fridgeOpen=0;
     for(const id of HOUSEHOLD_IDS){fridgeLeaving[id]=false;fridgeWasUsing[id]=false;}
     for(const id of HOUSEHOLD_IDS){
@@ -11286,6 +11298,11 @@ async function boot() {
       if(branchBefore&&!game.socialAction)
         toast('Завершено: '+BRANCH_ACTIONS[branchBefore].label);
         recordCasTravel(quantumSeconds);
+        for(const id of HOUSEHOLD_IDS){
+          const pair=game.additionalSocial;
+          if(independentRuntime()||pair?.initiator===id||pair?.partner===id)
+            dryWalk[id].record(residentRenderPoint(game,id),legacyWalkRequested(id,getActor(game,id)?.action),quantumSeconds);
+        }
         accumulator-=quantumSeconds;
         householdSpeed.read(game);
         if(shiftSummary.isOpen()){accumulator=0;break;}
@@ -11346,7 +11363,8 @@ async function boot() {
             const points=findPath(resident.position,goal,game.world);
             route=paths[residentId]={points:points||[],index:0,id:routeId};
           }
-          let remaining=dt*1.65*householdSpeed.read(game),hops=0;
+          const speed=householdSpeed.read(game);
+          let remaining=dt*1.65*speed,hops=0;
           while(route.index<route.points.length&&remaining>0&&hops++<12){
             const next=route.points[route.index];
             const dx=next.x-resident.position.x,dz=next.z-resident.position.z;
@@ -11359,6 +11377,8 @@ async function boot() {
               z:resident.position.z+dz/distance*step};
             if(!residentSegmentClear(game,residentId,resident.position,candidate,
               {additionalOnly:true}))break;
+            dryWalk[residentId].recordHop(residentRenderPoint(game,residentId,resident.position),
+              residentRenderPoint(game,residentId,candidate),step/(1.65*speed));
             resident.position.x+=dx/distance*step;
             resident.position.z+=dz/distance*step;
             remaining-=step;
@@ -11411,7 +11431,8 @@ async function boot() {
             p=paths[residentId];
           }
           if(p.points && (socialWalking?game.socialAction?.phase==='walking':resident.action?.phase==='walking')){
-            let remaining=dt*(socialWalking?1.65:mealRouteMetersPerSecond(resident.action))*householdSpeed.read(game),hops=0;
+            const pace=socialWalking?1.65:mealRouteMetersPerSecond(resident.action),speed=householdSpeed.read(game);
+            let remaining=dt*pace*speed,hops=0;
             while(remaining>0 && p.index<p.points.length && hops++<12){
               const next=p.points[p.index];
               const dx=next.x-resident.position.x,dz=next.z-resident.position.z;
@@ -11424,6 +11445,8 @@ async function boot() {
                 z:resident.position.z+dz/dist*step};
               if(!residentSegmentClear(game,residentId,resident.position,candidate,
                 {additionalOnly:true}))break;
+              dryWalk[residentId].recordHop(residentRenderPoint(game,residentId,resident.position),
+                residentRenderPoint(game,residentId,candidate),step/(pace*speed));
               resident.position.x+=dx/dist*step;resident.position.z+=dz/dist*step;
               remaining-=step;
               if(dist-step<.0001){resident.position.x=next.x;resident.position.z=next.z;p.index++;}
@@ -11725,6 +11748,7 @@ async function boot() {
         applyShowerAppearance(rig,false,false);visual.reset();
         if(present)Object.assign(transform,legacyRigPose(id));
         else{phoneMeshes[id].enabled=false;cookedCarry[id].tray.enabled=false;cookedCarry[id].food.enabled=false;}
+        dryWalk[id].reset(present?transform:null);
         legacyScenePresence[id]=present;
       }
     }
@@ -11797,9 +11821,7 @@ async function boot() {
       pose:furniturePose(game.world,'toilet',toiletStates.alex.frame.pose)}:null;
     const alexReadingStage=readingStage(alexAction);
     const alexReadingSeated=readingIsSeated(alexAction);
-    const walking=frameActive&&((alexAction?.phase==='walking'&&
-      (alexAction.id!=='hobby'||Boolean(readingRouteId(alexAction))))||
-      socialWalkingFor('alex')||residentWorkPhase(game,'alex')==='departing');
+    const alexRequested=legacyWalkRequested('alex',alexAction);
     const alexWatchSeat=useId==='tv'
       ?(pairedTv?.places?.alex?.seatId||alexAction?.watchSeatInstanceId):null;
     const alexDateSofa=romanticSofa.active;
@@ -11882,6 +11904,9 @@ async function boot() {
         ? Math.atan2(miraPosition.x-alexPosition.x,
           miraPosition.z-alexPosition.z)*180/Math.PI:facing)
     };
+    const alexDry=dryWalk.alex.sample(alexPosition,alexRequested,frameAnimDt,!frameActive,
+      Boolean(alexToilet||alexShower||bedding||seating||pose||alexSwimFrame||alexWater||
+        legacyPhysicalPosition('alex')||pairTargets||standingSocialYaw(game,'alex')!==null));
     if(alexToilet){
       Object.assign(display,alexToilet.pose);facing=alexToilet.pose.yaw;
     }else if(alexShower){
@@ -11889,21 +11914,18 @@ async function boot() {
     }else if(bedding){
       Object.assign(display,bedPose);facing=bedPose.yaw;
     }else{
-      display.x=approach(display.x,desired.x,seating||pose?10:11,frameAnimDt);
+      display.x=alexDry?.x??approach(display.x,desired.x,seating||pose?10:11,frameAnimDt);
       display.y=approach(display.y,desired.y,seating||pose?10:10,frameAnimDt);
-      display.z=approach(display.z,desired.z,seating||pose?10:11,frameAnimDt);
+      display.z=alexDry?.z??approach(display.z,desired.z,seating||pose?10:11,frameAnimDt);
       display.pitch=approach(display.pitch,desired.pitch,3.8,frameAnimDt);
-      display.yaw=approachAngle(display.yaw,desired.yaw,10,frameAnimDt);
+      if(!alexDry)display.yaw=approachAngle(display.yaw,desired.yaw,10,frameAnimDt);
       display.roll=approach(display.roll,0,12,frameAnimDt);
     }
-    // Drive the stride from the ACTUAL onscreen movement, after x/z easing.
-    // At tight A* bends the visible motion direction leads the character;
-    // neither turning the camera nor a pause advances the gait clock.
-    const alexMotion=advanceVisualGait(gait,previousAlexXZ,display,
-      walking&&!seating&&!bedding&&!pose&&!alexShower&&!alexToilet);
+    // Fallback legs use the same rendered displacement as the skinned rig.
+    const walking=frameActive&&Boolean(alexDry?.active);
+    const alexMotion=advanceVisualGait(gait,previousAlexXZ,display,walking);
     gait=alexMotion.phase;
-    if(alexMotion.heading!==null&&standingSocialYaw(game,'alex')===null)
-      display.yaw=approachAngle(display.yaw,alexMotion.heading,13,frameAnimDt);
+    if(walking&&alexDry.heading!==null)facing=display.yaw=alexDry.heading;
     if(useId==='wash'&&pose&&washProfileForSku(resolveActionFurniture(game.world,'wash',alexAction.targetInstanceId)?.itemDefinitionId)){
       const settled=settledWashDisplayPose(display,pose);
       if(settled)Object.assign(display,settled);
@@ -12001,9 +12023,7 @@ async function boot() {
       pose:furniturePose(game.world,'toilet',toiletStates.mira.frame.pose)}:null;
     const miraReadingStage=readingStage(miraAction);
     const miraReadingSeated=readingIsSeated(miraAction);
-    const miraWalking=frameActive&&((miraAction?.phase==='walking'&&
-      (miraAction.id!=='hobby'||Boolean(readingRouteId(miraAction))))||
-      socialWalkingFor('mira')||residentWorkPhase(game,'mira')==='departing');
+    const miraRequested=legacyWalkRequested('mira',miraAction);
     const miraWatchSeat=miraUseId==='tv'
       ?(miraPairedTv?.places?.mira?.seatId||miraAction?.watchSeatInstanceId):null;
     const miraDateSofa=romanticSofa.active;
@@ -12089,6 +12109,9 @@ async function boot() {
         ? Math.atan2(alexPosition.x-miraPosition.x,
           alexPosition.z-miraPosition.z)*180/Math.PI:miraFacing)
     };
+    const miraDry=dryWalk.mira.sample(miraPosition,miraRequested,frameAnimDt,!frameActive,
+      Boolean(miraToilet||miraShower||miraBedding||miraSeating||miraPose||miraSwimFrame||miraWater||
+        legacyPhysicalPosition('mira')||pairTargets||standingSocialYaw(game,'mira')!==null));
     if(miraToilet){
       Object.assign(miraDisplay,miraToilet.pose);miraFacing=miraToilet.pose.yaw;
     }else if(miraShower){
@@ -12096,18 +12119,17 @@ async function boot() {
     }else if(miraBedding){
       Object.assign(miraDisplay,miraBedPose);miraFacing=miraBedPose.yaw;
     }else{
-      miraDisplay.x=approach(miraDisplay.x,miraDesired.x,miraSeating||miraPose?10:11,frameAnimDt);
+      miraDisplay.x=miraDry?.x??approach(miraDisplay.x,miraDesired.x,miraSeating||miraPose?10:11,frameAnimDt);
       miraDisplay.y=approach(miraDisplay.y,miraDesired.y,miraSeating||miraPose?10:10,frameAnimDt);
-      miraDisplay.z=approach(miraDisplay.z,miraDesired.z,miraSeating||miraPose?10:11,frameAnimDt);
+      miraDisplay.z=miraDry?.z??approach(miraDisplay.z,miraDesired.z,miraSeating||miraPose?10:11,frameAnimDt);
       miraDisplay.pitch=approach(miraDisplay.pitch,miraDesired.pitch,3.8,frameAnimDt);
-      miraDisplay.yaw=approachAngle(miraDisplay.yaw,miraDesired.yaw,10,frameAnimDt);
+      if(!miraDry)miraDisplay.yaw=approachAngle(miraDisplay.yaw,miraDesired.yaw,10,frameAnimDt);
       miraDisplay.roll=approach(miraDisplay.roll,0,12,frameAnimDt);
     }
-    const miraMotion=advanceVisualGait(miraGait,previousMiraXZ,miraDisplay,
-      miraWalking&&!miraSeating&&!miraBedding&&!miraPose&&!miraShower&&!miraToilet);
+    const miraWalking=frameActive&&Boolean(miraDry?.active);
+    const miraMotion=advanceVisualGait(miraGait,previousMiraXZ,miraDisplay,miraWalking);
     miraGait=miraMotion.phase;
-    if(miraMotion.heading!==null&&standingSocialYaw(game,'mira')===null)
-      miraDisplay.yaw=approachAngle(miraDisplay.yaw,miraMotion.heading,13,frameAnimDt);
+    if(miraWalking&&miraDry.heading!==null)miraFacing=miraDisplay.yaw=miraDry.heading;
     if(miraUseId==='wash'&&miraPose&&washProfileForSku(resolveActionFurniture(game.world,'wash',miraAction.targetInstanceId)?.itemDefinitionId)){
       const settled=settledWashDisplayPose(miraDisplay,miraPose);
       if(settled)Object.assign(miraDisplay,settled);
@@ -12183,10 +12205,7 @@ async function boot() {
     const miraMeshShown=meshyMira.update({
       preferred:meshyPreferred&&miraPresent,
       paused:!frameActive,dt:frameAnimDt,
-      walking:((miraAction?.phase==='walking'&&
-        (miraAction.id!=='hobby'||Boolean(readingRouteId(miraAction))))||
-        socialWalkingFor('mira'))&&
-        !miraSeating&&!miraBedding&&!miraShower,
+      walking:Boolean(miraDry?.active),dryWalk:miraDry,
       social:socialUsing&&!miraPairedTv&&!pairedHobby?game.socialAction.kind:null,
       hugFrame:hugFor('mira'),kissFrame:physicalFor('mira')?.kind==='kiss'?physicalFor('mira').frame:kissMiraFrame,
       actionId:(miraUseId==='seat'||miraUseId==='bench'||miraDining)?'sofa':miraUseId,
@@ -12235,10 +12254,7 @@ async function boot() {
       paused:!frameActive,dt:frameAnimDt,
       // Preserve the Walking clip on pause: playback freezes but the
       // resident has not arrived at the destination.
-      walking:((alexAction?.phase==='walking'&&
-        (alexAction.id!=='hobby'||Boolean(readingRouteId(alexAction))))||
-        socialWalkingFor('alex'))&&
-        !seating&&!bedding&&!alexShower,
+      walking:Boolean(alexDry?.active),dryWalk:alexDry,
       worldMinutes:game.minutes,
       mood:alexActor?.mind?.mood?.value,
       energy:alexActor?.needs?.energy,

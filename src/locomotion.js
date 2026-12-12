@@ -139,3 +139,56 @@ export function gaitGroundOffset(hips,knees){
   }
   return clamp(-Math.max(0,lowest+.005),-.055,0);
 }
+
+// Metres per full cycle at the shipped 2.05 m scale. Linear fit of world
+// ToeBase Z during low stance, averaged across feet (101 samples/clip).
+// Alex Walking: 1.771/1.790, Mira Walking_Woman: 1.816/1.771.
+export const LEGACY_STRIDE_METRES=Object.freeze({alex:1.781,mira:1.794});
+
+/** Presentation only. The supplied segment buffer belongs to this rig alone.
+ * The legacy follower reports every accepted hop, the fixed-step follower
+ * reports each quantum. A correction/rebind must never become a step. */
+export function createLegacyDryWalk(id,travel){
+  const stride=LEGACY_STRIDE_METRES[id];
+  let cycle=0,previous=null,active=false,heading=null;
+  function reset(point){
+    travel.reset(point);
+    previous=point&&{x:point.x,z:point.z};
+    active=false;heading=null;
+    cycle=0;
+  }
+  // The legacy dining follower can cover .396 m at 3x in a single frame.
+  // Subdivide only that verified straight hop, preserving the buffer's
+  // .30 m discontinuity guard on all native checkpoint corrections.
+  function recordHop(from,to,seconds){
+    if(from&&to&&Math.hypot(to.x-from.x,to.z-from.z)>.30){
+      travel.record({x:(from.x+to.x)/2,z:(from.z+to.z)/2},true,seconds/2);
+      seconds/=2;
+    }
+    travel.record(to,true,seconds);
+  }
+  function sample(point,walking,dt,paused,exclusive=false){
+    if(exclusive||!point){reset(point);return null;}
+    const frame=travel.sample(point,walking,dt,paused);
+    if(!frame)return null;
+    const dx=previous?frame.x-previous.x:0,dz=previous?frame.z-previous.z:0;
+    previous={x:frame.x,z:frame.z};
+    if(!paused){
+      active=frame.moving;
+      if(!active)heading=null;
+      else if(frame.distance>1e-6&&Math.hypot(dx,dz)>1e-6){
+        const target=Math.atan2(dx,dz)*180/Math.PI;
+        // Align the first step, then turn via the shortest arc. Even a
+        // reversal resolves in 1/6 s, independently of the walk speed.
+        const turn=1080*dt;
+        const delta=(((target-heading+540)%360+360)%360)-180;
+        heading=heading===null?target:heading+clamp(delta,-turn,turn);
+      }
+      cycle=active?(cycle+frame.distance/stride)%1:0;
+    }
+    if(!walking&&!active)return null;
+    return {x:frame.x,z:frame.z,cycle,active,elapsed:paused?0:dt,
+      heading};
+  }
+  return {reset,record:travel.record,recordHop,sample};
+}

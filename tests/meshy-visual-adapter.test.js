@@ -212,7 +212,8 @@ test('game supplies saved simulation clock and preserves walk during pause',()=>
   assert.match(source,/worldMinutes:game\.minutes/);
   assert.match(source,/mood:alexActor\?\.mind\?\.mood\?\.value/);
   assert.match(source,/energy:alexActor\?\.needs\?\.energy/);
-  assert.match(source,/walking:\(\(alexAction\?\.phase==='walking'/);
+  assert.match(source,/alexRequested=legacyWalkRequested\('alex',alexAction\)/);
+  assert.match(source,/walking:Boolean\(alexDry\?\.active\),dryWalk:alexDry/);
 });
 
 test('Alex Meshy stays attached to toilet during authored walk, sit, frozen pause and exit',()=>{
@@ -236,4 +237,15 @@ test('Alex Meshy stays attached to toilet during authored walk, sit, frozen paus
   assert.equal(f.renderers[0].enabled,false);
   v.reset();
   assert.equal(f.model.position[2],meshPlacement().z);
+});
+
+test('Alex distance clock samples the selected walk even across a pause, then releases idle',()=>{
+  const f=fixture(),visual=createMeshyVisual(f);
+  for(const paused of [false,true,false]){
+    visual.update({preferred:true,walking:true,paused,dryWalk:{cycle:.375,elapsed:paused?0:.016}});
+    assert.equal(f.model.anim.baseLayer.activeStateCurrentTime,.375*6.167);
+    assert.equal(f.model.anim.speed,0);
+  }
+  visual.update({preferred:true,walking:false});
+  assert.equal(f.model.anim.speed,1);
 });
