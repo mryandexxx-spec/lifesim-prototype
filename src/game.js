@@ -182,7 +182,7 @@ import {romanceStatus,romanceLoveDescription,romanceClimate,romanceAvailability,
   setRomancePreference,romancePreferenceSummary} from './romance.js';
 import {enqueueAction,pendingActions,removeQueuedAction,dispatchActionQueues,MAX_ACTION_QUEUE,
   blockedActions,parkQueuedHead,parkInterruptedAction,prepareQueueEdit,queueMutationRevision,createQueueEditGate,
-  MAX_BLOCKED_QUEUE} from './action-queue.js';
+  pairInvitation,MAX_BLOCKED_QUEUE} from './action-queue.js';
 import {newSocialWalkGuard,inspectSocialWalk,recoverableSocialCommand} from './queue-rescue.js';
 import {newQueuedHeadGuard,inspectQueuedHead} from './qsk-07-fairness.js';
 import {newWalkGuard,resetWalkGuard,walkingRetryAllowed} from './qsk-07-fairness.js';
@@ -2307,6 +2307,10 @@ function renderSocialMenu(force=true){
 const activeTaskLabel=id=>labelActiveTask(game,id);
 // A single, read-only status area opens the EXISTING full queue. It never
 // dispatches/removes commands and never mutates serialized simulation state.
+function waitingForPartner(id){
+  const task=pendingActions(game.actionQueues,id)[0];
+  return task?.partnerWait?.since!=null?'Ждёт · '+residentDisplayName(game,task.targetId):null;
+}
 function renderPlanPeek(){
   const residentId=activeHudResident();
   const actor=getActor(game,residentId);
@@ -2323,7 +2327,7 @@ function renderPlanPeek(){
   }
   const plan=planPreview({
     residentName:residentDisplayName(game,residentId),
-    activeLabel:workView.statusOverride||active,
+    activeLabel:workView.statusOverride||active||waitingForPartner(residentId),
     pending:pendingActions(game.actionQueues,residentId),
     taskName:task=>taskLabel({...task,residentId}),
     paused:game.paused,
@@ -2389,6 +2393,24 @@ function renderPersonalTaskCards(host,id){
     host.parentElement?.querySelector('summary')?.focus({preventScroll:true});
   });
 }
+function commitQueueCommand(command){
+ if(careerApplicationWriting||queueEditWriting)return {ok:false,reason:'storage-busy'};
+ let result;
+ queueEditWriting=true;
+ try{
+  if(mobR4QA){
+   result=independentStorageSession.editQueue(game,command);
+   if(!result.ok)verifyIndependentStorage();
+  }else{
+   const edited=prepareQueueEdit(game.actionQueues,command,game.minutes);
+   if(!edited.ok)return edited;
+   result=writeGameCandidate({...game,actionQueues:edited.queues},queueEditWriteToken);
+   if(result.ok){game.actionQueues=edited.queues;result={...result,task:edited.task};}
+  }
+ }catch{result={ok:false,reason:'unavailable'};}
+ finally{queueEditWriting=false;}
+ return result;
+}
 function executeOwnerQueueEdit(token){
  const reject=reason=>{
   if(reason!=='uncertain-write')toast(reason==='work-blocked'?'Общение недоступно: участник на работе или в дороге':
@@ -2405,20 +2427,7 @@ function executeOwnerQueueEdit(token){
   const task=blockedActions(game.actionQueues,command.residentId).find(x=>x.seq===command.seq);
   if(task&&socialCommandBlockedByWork(game,command.residentId,task))return reject('work-blocked');
  }
- let result;
- queueEditWriting=true;
- try{
-  if(mobR4QA){
-   result=independentStorageSession.editQueue(game,command);
-   if(!result.ok)verifyIndependentStorage();
-  }else{
-   const edited=prepareQueueEdit(game.actionQueues,command,game.minutes);
-   if(!edited.ok)return reject(edited.reason);
-   result=writeGameCandidate({...game,actionQueues:edited.queues},queueEditWriteToken);
-   if(result.ok){game.actionQueues=edited.queues;result={...result,task:edited.task};}
-  }
- }catch{result={ok:false,reason:'unavailable'};}
- finally{queueEditWriting=false;}
+ const result=commitQueueCommand(command);
  if(!result.ok)return reject(result.reason);
  saveFailureNotified=false;
  // A successful candidate-first write already persisted the current biography.
@@ -2596,7 +2605,7 @@ function renderQueuePanel(force=true,ownerReadRequested=false){
   }
   if(pending.length&&headWait){
     const wait=document.createElement('div');wait.className='shared-progress-text';
-    wait.textContent='Первое задание ожидает: '+headWait+'. Задание сохранено. Можно исправить причину или убрать его кнопкой ниже.';
+    wait.textContent=waitingForPartner(residentId)||'Первое задание ожидает: '+headWait+'. Задание сохранено. Можно исправить причину или убрать его кнопкой ниже.';
     activeEl.append(wait);
   }
   const evening=game.socialAction?.branchAction?.id==='romance.evening'&&
@@ -6216,6 +6225,7 @@ async function boot() {
     const task=pendingActions(game.actionQueues,residentId)[0];
     if(!task)return null;
     if(dialogueNeedsDecision(game))return 'нужно выбрать реплику в незавершённом диалоге';
+    if(waitingForPartner(residentId))return waitingForPartner(residentId);
     if(game.paused)return 'игра на паузе';
     if(game.socialAction)return 'выполняется общая встреча (‘'+game.socialAction.phase+'’)';
     if(residentUnavailableForHome(game,residentId))return 'персонаж на работе или возвращается';
@@ -6576,7 +6586,7 @@ async function boot() {
            [game.additionalSocial?.initiator,game.additionalSocial?.partner].includes(residentId)||
            residentUnavailableForHome(game,residentId))return false;
         if(residentIdsForSimulation(game).some(id=>!HOUSEHOLD_IDS.includes(id)&&
-          pendingActions(game.actionQueues,id)[0]?.type==='conversation'&&
+          pairInvitation(pendingActions(game.actionQueues,id)[0])&&
           pendingActions(game.actionQueues,id)[0].targetId===residentId&&
           pendingActions(game.actionQueues,id)[0].seq<command.seq&&
           !residentUnavailableForHome(game,id)&&!getActor(game,id)?.action))return false;
@@ -7266,12 +7276,36 @@ async function boot() {
     }
     return null;
   }
+  // Persist expiration before allowing the next FIFO command to start.
+  // A denied write keeps the pending entry and pauses the simulation, so
+  // a quota problem cannot turn into one storage attempt per frame.
+  const partnerWaitHost={
+    transition:id=>HOUSEHOLD_IDS.includes(id)&&!independentRuntime()&&(
+      sofaStates[id].progress>0||bedStates[id].progress>0||showerStates[id].active||
+      toiletStates[id].active||fridgeLeaving[id]),
+    expire(id,task){
+      if(pendingActions(game.actionQueues,id)[0]!==task)return false;
+      const result=commitQueueCommand({type:'remove-pending',residentId:id,seq:task.seq});
+      if(!result.ok){
+        if(independentRuntime())setIndependentHouseholdControls(game,{paused:true});
+        else game.paused=true;
+        renderPauseButton();
+      }
+      const message=result.ok
+        ?'Совместное действие отменено · '+residentDisplayName(game,task.targetId)+' пока не может присоединиться'
+        :'Не удалось сохранить отмену. Действие осталось в плане. Игра на паузе.';
+      $('queue-feedback').textContent=message;
+      renderQueuePanel(true);toast(message,{record:false});
+      return result.ok;
+    }
+  };
   function advanceWorld03Quantum(receipts){
     // Native sweep advances the clock/needs once. A cross-frame step remains
     // at its physical endpoint until the scene is staged and native save read
     // back. The root and actor objects retain their canonical identities.
-    const events=advanceHouseholdRuntime(game,.30,receipts,captureNativeEffectOwner(game,legacyOwnerTopology))||[];
-    if(!neighborhoodScene||performance.now()<cityRetryAt)return events;
+    const events=advanceHouseholdRuntime(game,.30,receipts,captureNativeEffectOwner(game,legacyOwnerTopology),partnerWaitHost);
+    if(events===null)return null;
+    if(!neighborhoodScene||performance.now()<cityRetryAt)return events??[];
     for(const [id,actor] of activeResidentEntries(game)){
       if(actor.action?.id!=='travel'||actor.event!=='Ожидает подтверждения перехода')continue;
       const proposal=prepareNativeTravelHandoff(game,id);

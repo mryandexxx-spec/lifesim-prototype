@@ -183,3 +183,33 @@ test('successful native addressed talk consumes its actual row and retires the i
  assert.equal(pendingActions(q,'mira').length,0);assert.equal(gate.take(token).ok,false);
  assert.equal(root.additionalSocial.seq,task.seq,'stale token cannot acknowledge or interrupt the active conversation');
 });
+
+import {stepPartnerWaits} from '../src/resident-social-runtime.js';
+import {tickIndependentSoloHousehold} from '../src/resident-activity-runtime.js';
+test('busy invitation uses the actual bound checkpoint before allowing the next head',()=>{
+ const initial=native();setHouseholdAutonomy(initial,false);
+ enqueueAction(initial.actionQueues,'mira',object('bed'));
+ const invitation=enqueueAction(initial.actionQueues,'alex',{type:'social',actionId:'talk',targetId:'mira'});
+ const follow=enqueueAction(initial.actionQueues,'alex',object('fridge'));
+ const f=storage(initial),root=f.session.root;
+ setIndependentHouseholdControls(root,{paused:false});
+ tickIndependentSoloHousehold(root,.3);
+ const timer=root.actionQueues.byResident.alex[0].partnerWait;
+ assert.equal(timer.seq,invitation.seq);
+ ok(f.session.write(root));
+ const reopened=openIndependentStorageSession(f.adapter,'source','bound');
+ assert.equal(reopened.status,'ready',reopened.reason);
+ assert.deepEqual(reopened.root.actionQueues.byResident.alex[0].partnerWait,timer);
+ const r=reopened.root;
+ setIndependentHouseholdControls(r,{paused:false});
+ for(let i=0;i<33;i++)tickIndependentSoloHousehold(r,.3,null,undefined,{expire(){assert.fail("early expiry")}});
+ const current=copy(r.actionQueues),bytes=f.map.get('bound');
+ const host={expire(id,task){return reopened.editQueue(r,cmd('remove-pending',id,task.seq)).ok;}};
+ f.arm('quota');assert.equal(stepPartnerWaits(r,host),false);
+ assert.equal(f.writes(),1);assert.deepEqual(r.actionQueues,current);assert.equal(f.map.get('bound'),bytes);
+ f.arm('none');assert.ok(stepPartnerWaits(r,host));assert.equal(f.writes(),1);
+ assert.deepEqual(r.actionQueues.byResident.alex,[follow]);
+ assert.equal(f.map.get('source'),f.source);
+ const final=openIndependentStorageSession(f.adapter,'source','bound');
+ assert.equal(final.status,'ready');assert.deepEqual(final.root.actionQueues,r.actionQueues);
+});

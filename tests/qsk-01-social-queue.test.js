@@ -93,3 +93,149 @@ test('QSK-01 Safari stale-import guard keeps both social and queue modules versi
   assert.match(entry[1],/social-queue-r1/,
     'cannot restore pre-social hotfix Safari cached game module');
 });
+
+import {tickHousehold,setHouseholdAutonomy,chooseResidentAction} from '../src/household.js';
+import {stepPartnerWaits,partnerWaitReason,dispatchAddressedSocial,queueAddressedSocial} from '../src/resident-social-runtime.js';
+import {PARTNER_WAIT_MINUTES,queueMutationRevision,removeQueuedAction,parkQueuedHead,retryBlockedAction,
+  restoreActionQueues,upgradeActionQueuesForTravel,restoreTravelActionQueues} from '../src/action-queue.js';
+
+function waitingPair(size=2){
+ const r=household(size);setHouseholdAutonomy(r,false);r.paused=r.otherSim.paused=false;
+ r.otherSim.needs.energy=12;
+ const from=size===2?'alex':'resident_3';
+ assert.ok(chooseResidentAction(r,'bed',false,'mira'));
+ const head=size===2?enqueueAction(r.actionQueues,from,{type:'social',actionId:'talk',targetId:'mira'}):
+  queueAddressedSocial(r,from,'mira');
+ assert.ok(head);
+ return {r,from,head};
+}
+for(const size of [2,4])test('busy invitation expires at its own deadline without touching partner, rewards or next command '+size,()=>{
+ const {r,from,head}=waitingPair(size),q=r.actionQueues;
+ const next=enqueueAction(q,from,{type:'object',actionId:'fridge'}),before=snapshot(r);
+ const start=r.minutes;
+ assert.equal(PARTNER_WAIT_MINUTES,10);
+ stepPartnerWaits(r);
+ assert.equal(head.partnerWait.since,start);
+ const rev=queueMutationRevision(q,from);
+ r.minutes=start+9.999;stepPartnerWaits(r);
+ assert.equal(queueMutationRevision(q,from),rev);
+ assert.equal(pendingActions(q,from)[0].seq,head.seq);
+ r.minutes=start+10;stepPartnerWaits(r);
+ assert.deepEqual(pendingActions(q,from),[next]);
+ assert.deepEqual(q.blockedByResident[from],[]);
+ assert.deepEqual(snapshot(r.otherSim),before.otherSim);
+ assert.deepEqual(snapshot(r.socialGraph),before.socialGraph);
+ assert.deepEqual(snapshot(r.actionQueues.byResident.mira),before.actionQueues.byResident.mira);
+ assert.equal(queueMutationRevision(q,from),rev+1);
+});
+for(const size of [2,4])test('actual clock and cold pause preserve elapsed wait without resetting on load '+size,()=>{
+ const {r,from}=waitingPair(size);
+ tickHousehold(r,4);
+ const timer=pendingActions(r.actionQueues,from)[0].partnerWait;
+ assert.ok(timer);r.paused=true;
+ const restored=loadHousehold(snapshot(r)),frozen=JSON.stringify(restored.actionQueues);
+ assert.deepEqual(pendingActions(restored.actionQueues,from)[0].partnerWait,timer);
+ restored.paused=true;tickHousehold(restored,20);assert.equal(JSON.stringify(restored.actionQueues),frozen);
+ restored.paused=false;tickHousehold(restored,5.9);assert.equal(pendingActions(restored.actionQueues,from).length,1);
+ tickHousehold(restored,.1);assert.equal(pendingActions(restored.actionQueues,from).length,0);
+ assert.equal(restored.otherSim.action.id,'bed');assert.equal(restored.otherSim.action.automatic,false);
+});
+test('sender activity suspends only remaining budget, while a change of busy partner state does not reset it',()=>{
+ const {r,from,head}=waitingPair();
+ const host={transition:id=>id==='alex',expire:()=>assert.fail()};
+ stepPartnerWaits(r,host);assert.equal(head.partnerWait,undefined);
+ stepPartnerWaits(r);r.minutes+=6;stepPartnerWaits(r,host);
+ assert.equal(head.partnerWait.since,null);assert.equal(head.partnerWait.left,4);
+ r.minutes+=40;stepPartnerWaits(r,host);stepPartnerWaits(r);
+ r.otherSim.action=null;r.phoneCalls.active={from:'mira',to:'resident_3'};
+ r.minutes+=3.9;stepPartnerWaits(r);assert.equal(head.partnerWait.left,4);
+ r.minutes+=.1;stepPartnerWaits(r);assert.equal(pendingActions(r.actionQueues,from).length,0);
+});
+test('available at deadline wins, newer opposing invitation yields to older and stays queued',()=>{
+ const {r,from,head}=waitingPair(4);
+ r.population.residentsById.resident_3.actor.position={x:7,z:1};r.otherSim.position={x:8,z:1};
+ stepPartnerWaits(r);r.minutes+=10;r.otherSim.action=null;
+ const later=enqueueAction(r.actionQueues,'mira',{type:'social',actionId:'talk',targetId:from});
+ stepPartnerWaits(r);assert.equal(head.partnerWait,undefined);
+ assert.ok(dispatchAddressedSocial(r));assert.equal(r.additionalSocial.seq,head.seq);
+ assert.equal(pendingActions(r.actionQueues,'mira')[0].seq,later.seq);
+ assert.equal(dispatchAddressedSocial(r),false);
+});
+test('only eligible pair heads wait and refused persistence never consumes or parks them',()=>{
+ const {r,from,head}=waitingPair();
+ const later=enqueueAction(r.actionQueues,from,{type:'conversation',topicId:'daily',targetId:'mira'});assert.ok(later);
+ assert.equal(partnerWaitReason(r,from,later),null);
+ stepPartnerWaits(r);r.minutes+=10;
+ const saved=JSON.stringify(r.actionQueues);
+ let writes=0;
+ const host={expire(id,task){writes++;assert.equal(id,from);assert.equal(task,head);return false;}};
+ assert.equal(stepPartnerWaits(r,host),false);assert.equal(writes,1);
+ assert.equal(JSON.stringify(r.actionQueues),saved);
+ assert.ok(parkQueuedHead(r.actionQueues,from,head.seq,'unreachable-route',r.minutes));
+ assert.ok(!r.actionQueues.blockedByResident[from][0].partnerWait);
+ const retry=retryBlockedAction(r.actionQueues,from,head.seq,r.minutes);
+ assert.ok(retry.seq>head.seq);assert.equal(retry.partnerWait,undefined);
+});
+test('wait metadata is bounded, bound to owner and sequence, accepted only on an actual head in both schemas',()=>{
+ const {r,from,head}=waitingPair(),q=r.actionQueues,ids=Object.keys(q.byResident);
+ const copy=snapshot(q);stepPartnerWaits(r);const timer=snapshot(head.partnerWait);
+ assert.deepEqual(restoreActionQueues(snapshot(q),ids),q);
+ assert.deepEqual(restoreActionQueues(copy,ids),copy);
+ const travel=upgradeActionQueuesForTravel(q,ids,'home');
+ assert.deepEqual(restoreTravelActionQueues(snapshot(travel),ids,'home'),travel);
+ for(const invalid of [{owner:'mira'},{seq:head.seq+1},{since:-1},{since:1e8},{left:-1},{left:11},{left:null},{extra:true}]){
+  const bad=snapshot(travel);Object.assign(bad.byResident[from][0].partnerWait,invalid);
+  assert.equal(restoreTravelActionQueues(bad,ids,'home'),null);
+ }
+ const second=enqueueAction(q,from,{...head,partnerWait:timer});
+ assert.equal(second.partnerWait,undefined);
+ second.partnerWait={...timer,seq:second.seq};
+ assert.equal(restoreActionQueues(q,ids).byResident[from][1].partnerWait,undefined);
+ delete second.partnerWait;removeQueuedAction(q,from,head.seq);
+ assert.equal(second.partnerWait,undefined);
+});
+test('a later reciprocal request survives the admitted invitation, while a new manual task still interrupts it',()=>{
+ const {r,from,head}=waitingPair(4);
+ r.population.residentsById.resident_3.actor.position={x:7,z:1};r.otherSim.position={x:8,z:1};
+ r.otherSim.action=null;
+ const later=enqueueAction(r.actionQueues,'mira',{type:'social',actionId:'talk',targetId:from});
+ tickHousehold(r,.1);
+ assert.equal(r.additionalSocial?.seq,head.seq);
+ const saved=loadHousehold(snapshot(r));tickHousehold(saved,.1);
+ assert.equal(saved.additionalSocial?.seq,head.seq);
+ assert.equal(pendingActions(saved.actionQueues,'mira')[0].seq,later.seq);
+ const forged=snapshot(saved);forged.additionalSocial.queuedThrough=forged.actionQueues.nextSeq;
+ assert.equal(loadHousehold(forged).additionalSocial,null);
+ enqueueAction(saved.actionQueues,'mira',{type:'object',actionId:'fridge'});
+ tickHousehold(saved,.1);assert.equal(saved.additionalSocial,null);
+});
+test('all supported pair heads share the busy budget, invalid inventory and activities do not',()=>{
+ for(const request of [{type:'conversation',topicId:'daily'},{type:'shared',mode:'leisure',choiceId:'games'},
+  {type:'social',actionId:'argue'},{type:'shared',mode:'gift',choiceId:'a1'},
+  {type:'branch',actionId:'acquaint.chat'}]){
+  const {r,head,from}=waitingPair();
+  removeQueuedAction(r.actionQueues,from,head.seq);
+  r.inventory.alex=[{id:'a1',type:'book'}];
+  const next=enqueueAction(r.actionQueues,from,{...request,targetId:'mira'});
+  assert.ok(next);
+  assert.equal(partnerWaitReason(r,from,next),'busy',JSON.stringify(request));
+  stepPartnerWaits(r);r.minutes+=10;stepPartnerWaits(r);
+  assert.deepEqual(pendingActions(r.actionQueues,from),[]);
+  assert.deepEqual(r.inventory.alex,[{id:'a1',type:'book'}]);
+ }
+ const {r,head,from}=waitingPair();removeQueuedAction(r.actionQueues,from,head.seq);
+ const missing=enqueueAction(r.actionQueues,from,{type:'shared',mode:'gift',choiceId:'a999',targetId:'mira'});
+ assert.equal(partnerWaitReason(r,from,missing),null);
+});
+test('two blocked senders expire independently even when one transaction replaces every queue',()=>{
+ const {r,from,head}=waitingPair(4);
+ const other=enqueueAction(r.actionQueues,'alex',{type:'conversation',topicId:'daily',targetId:'mira'});
+ stepPartnerWaits(r);r.minutes+=10;
+ const expired=[];
+ stepPartnerWaits(r,{expire(id,task){
+   expired.push(task.seq);removeQueuedAction(r.actionQueues,id,task.seq);
+   r.actionQueues=snapshot(r.actionQueues);return true;
+ }});
+ assert.deepEqual(expired,[head.seq,other.seq]);
+ assert.deepEqual(pendingActions(r.actionQueues,from),[]);
+});

@@ -4,7 +4,7 @@ import {validateSpatialRuntime,dispatchNativeTravel,tickNativeSpatialResident,ou
 import {progressPhoneCalls,phoneCallEngaged} from './phone-calls.js';
 import {gameDayIndex} from './calendar-core.js';
 import {dialogueNeedsDecision} from './dialogue-decision.js';
-import {independentSocialEnabled,independentSocialCommand,independentSocialStateSupported,dispatchAddressedSocial,tickAddressedSocial,enableIndependentAddressedSocial,startFamilyAddressedSocial,startDiscretionaryAddressedSocial,cancelAddressedSocial} from './resident-social-runtime.js';
+import {stepPartnerWaits,independentSocialEnabled,independentSocialCommand,independentSocialStateSupported,dispatchAddressedSocial,tickAddressedSocial,enableIndependentAddressedSocial,startFamilyAddressedSocial,startDiscretionaryAddressedSocial,cancelAddressedSocial} from './resident-social-runtime.js';
 import {residentMealSequence} from './household.js';
 import {bindIndependentCareerScope,independentCareerScopeMatches} from './career-state.js';
 import {restoreRecruitmentSystem} from './career-recruitment.js';
@@ -66,7 +66,7 @@ import {BED_SLOT_IDS,BED_SLOTS,validBedSlot} from './bed-layout.js';
 import {BED_ENTER_SECONDS} from './bed-transition.js';
 import {furniturePoint} from './furniture-transform.js';
 import {dispatchActionQueues,pendingActions,queueHeads,parkQueuedHead,
-  parkInterruptedAction} from './action-queue.js';
+  pairInvitation,parkInterruptedAction} from './action-queue.js';
 import {newQueuedHeadGuard,resetQueuedHeadGuard,inspectQueuedHead,
   newWalkGuard,resetWalkGuard,inspectWalkingAction,walkingRetryAllowed}
   from './qsk-07-fairness.js';
@@ -940,7 +940,7 @@ export function dispatchAdditionalResidentQueues(root){
         root.careerSystem?.byResident?.[id]?.currentShift?.phase)||root.socialAction||
         [root.additionalSocial?.initiator,root.additionalSocial?.partner].includes(id))return false;
       if(queueHeads(root.actionQueues).some(({residentId,command:invite})=>
-        residentId!==id&&residentAtHome(root,residentId)&&invite.type==='conversation'&&invite.targetId===id&&
+        residentId!==id&&residentAtHome(root,residentId)&&pairInvitation(invite)&&invite.targetId===id&&
         invite.seq<command.seq&&residentIdsForSimulation(root).includes(residentId)&&
         !['departing','waiting','working','returning'].includes(root.careerSystem?.byResident?.[residentId]?.currentShift?.phase)&&
         !(savedResidentActor(root,residentId))?.action))return false;
@@ -1663,7 +1663,7 @@ export function setIndependentHouseholdControls(root,controls){
  if(controls.autonomy===false&&root.additionalSocial?.automatic)cancelAddressedSocial(root);
  return true;
 }
-export function tickIndependentSoloHousehold(root,minutes,eventSink=null,ownerToken=undefined){
+export function tickIndependentSoloHousehold(root,minutes,eventSink=null,ownerToken=undefined,waitHost=null){
  prepareHouseholdEffectStep(root,ownerToken);
  if(!isIndependentSoloHousehold(root))throw new TypeError('Expected independent solo qualification');
  if(eventSink!==null&&!Array.isArray(eventSink))throw new TypeError('Invalid independent event sink');
@@ -1685,6 +1685,7 @@ export function tickIndependentSoloHousehold(root,minutes,eventSink=null,ownerTo
        (!career&&root.careerSystem?.byResident?.[id]?.currentShift)||
        (action&&(integrated?!(spatial&&action.id==='travel')&&!validAdditionalAction(action):action.automatic&&!autonomy||action.id!=='move'&&!(autonomy?INDEPENDENT_CARE_ACTIONS:INDEPENDENT_SOLO_ACTIONS).has(action.id)));
     }))throw new Error('Unsupported independent solo qualification state');
+ if(social&&!stepPartnerWaits(root,waitHost))return null;
  // The same native shared clock phases used by v1; they run once for
  // the dwelling, never once per resident. Legacy production phase order
  // around the additional-resident executor is unchanged.
@@ -1719,6 +1720,7 @@ export function tickIndependentSoloHousehold(root,minutes,eventSink=null,ownerTo
    recordBiographySkills(root,biography,HOBBY_SKILLS,currentSkillLevel);
    if(root.autonomy.enabled&&!root.additionalSocial&&!startFamilyAddressedSocial(root))startDiscretionaryAddressedSocial(root);
  }
+ if(social&&!waitHost)stepPartnerWaits(root);
  if(career)applyWorkMoodContext(root,{additional:true});
  events.push(...settleHouseholdBillTime(root,before));
  if(eventSink)eventSink.push(...events);

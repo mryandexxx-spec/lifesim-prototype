@@ -12,7 +12,7 @@ import {moodActionPolicy} from './mood-action-policy.js';
  * automatic intimacy, private NPC identity inference or free social rewards.
  */
 import {residentIdsForSimulation,savedAdditionalActor,residentSegmentClear,advanceExtraPosition} from './resident-activity-runtime.js';
-import {enqueueAction,pendingActions,queueHeads,parkInterruptedAction,parkQueuedHead,removeQueuedAction} from './action-queue.js';
+import {pairInvitation,observePartnerWait,enqueueAction,pendingActions,queueHeads,parkInterruptedAction,parkQueuedHead,removeQueuedAction} from './action-queue.js';
 import {RESOURCE_WAIT_MINUTES} from './qsk-07-fairness.js';
 import {findPath,isWalkable,isClearLine} from './navigation.js';
 import {registerPerson,setLifeStage,addFamilyLink,restoreSocialGraph,
@@ -222,6 +222,50 @@ const allowedBranch=(root,a,b,id)=>availableSocialActions(
   root.socialGraph,a,b,root.minutes).some(x=>x.id===id&&x.enabled);
 const actionAllowed=(root,a,b,id)=>(!ADDRESSED_BRANCHES.includes(id)||allowedBranch(root,a,b,id))&&
  (id!=='romance.intimacy'||Boolean(intimacyBedPlan(root,a,b)));
+function participantBusy(root,id,host){
+  return Boolean(actor(root,id)?.action||phoneCallEngaged(root,id)||host?.transition?.(id)||
+    [root.socialAction,root.additionalSocial].some(s=>s&&(s.initiator===id||s.partner===id)));
+}
+
+// Family plans and admitted sessions have their own owners. Only an explicit
+// pair invitation at the front of a resident's own queue can spend this budget.
+export function partnerWaitReason(root,id,task,host=null){
+  if(!pairInvitation(task)||pendingActions(root.actionQueues,id)[0]!==task)return null;
+  const peer=task.targetId;
+  const classic=legacy(id)&&legacy(peer)&&!isIndependentSoloHousehold(root);
+  if(classic&&task.type==='branch'&&!allowedBranch(root,id,peer,task.actionId))return null;
+  if(classic&&task.type==='shared'){
+    if(task.mode==='gift'&&!projectGiftTransfer(root,id,peer,task.choiceId))return null;
+    if(paired(task)&&!resolveActionFurniture(root.world,stationAction(task),task.targetInstanceId))return null;
+  }
+  if(!peer||peer===id||!available(root,id)||!available(root,peer)||!actor(root,id)||!actor(root,peer)||
+    !classic&&!validCommand(task)||!actionAllowed(root,id,peer,task.actionId)||
+    task.sportsMatchId&&sportsWatchOpportunity(root)?.matchId!==task.sportsMatchId||
+    !classic&&task.type==='shared'&&!sharedAvailable(root,id,peer,sharedIntent(task))||
+    task.type==='conversation'&&task.topicId==='sports'&&!sportsConversationReady(root,id,peer))return null;
+  if(participantBusy(root,id,host))return 'suspend';
+  const older=pendingActions(root.actionQueues,peer)[0];
+  return participantBusy(root,peer,host)||older&&older.seq<task.seq?'busy':null;
+}
+
+/** One chronological sweep before admission, even with a third-party active
+ * session. The live host commits through its v1 / bound save owner. Headless
+ * callers use the same tracked in-memory operation as normal dispatch. */
+export function stepPartnerWaits(root,host=null){
+  if(!root?.actionQueues||root.paused||dialogueNeedsDecision(root))return true;
+  for(const {residentId:id,command} of queueHeads(root.actionQueues)){
+    // A previous successful owner transaction can replace every queue object.
+    const task=pendingActions(root.actionQueues,id)[0];
+    if(!pairInvitation(task)||task.seq!==command.seq)continue;
+    const reason=partnerWaitReason(root,id,task,host);
+    if(!observePartnerWait(root.actionQueues,id,task,reason,root.minutes))continue;
+    if(host){
+      if(!host.expire(id,task))return false;
+    }else removeQueuedAction(root.actionQueues,id,task.seq);
+  }
+  return true;
+}
+
 const canBegin=(root,id,command)=>{
   if(isIndependentSoloHousehold(root)&&!independentSocialCommand(command,root))return false;
   const peer=command?.targetId;
@@ -234,9 +278,7 @@ const canBegin=(root,id,command)=>{
     (command.type==='conversation'&&command.topicId==='sports'&&!sportsConversationReady(root,id,peer)))return false;
   // Never hijack another person's manual work/queued action or active routine.
   if(actor(root,id).action||actor(root,peer).action||
-    (command.type==='conversation'
-      ?(pendingActions(root.actionQueues,peer)[0]?.seq??Infinity)<command.seq
-      :pendingActions(root.actionQueues,peer).length))return false;
+    (pendingActions(root.actionQueues,peer)[0]?.seq??Infinity)<command.seq)return false;
   return command.type==='shared'&&paired(command)?Boolean(addressedHobbyPlan(root,id,peer,command)):Boolean(approach(root,id,peer));
 };
 function stationFree(root,a,b,target){
@@ -307,7 +349,12 @@ export function dispatchAddressedSocial(root){
     if(command.type==='shared'&&paired(command)&&!plan)continue;
     const head=pendingActions(root.actionQueues,residentId);
     if(head[0]?.seq!==command.seq)continue;
+    // A follow-up already present on admission is not a new interruption.
+    // Keep the high-water mark only if either participant has a queued tail.
+    const queuedThrough=Math.max(command.seq,head.at(-1)?.seq??0,
+      pendingActions(root.actionQueues,command.targetId).at(-1)?.seq??0);
     root.additionalSocial={schema:ADDRESSED_SOCIAL_SCHEMA,seq:command.seq,
+      ...(command.type!=='conversation'&&queuedThrough>command.seq?{queuedThrough}:{}),
       initiator:residentId,partner:command.targetId,actionId:['conversation','shared'].includes(command.type)?'talk':command.actionId,
       phase:'walking',elapsed:0,createdAt:root.minutes,
       ...(command.type==='conversation'?{conversation:createConversation(command.topicId)}:{}),
@@ -453,7 +500,7 @@ export function restoreAddressedSocial(raw,root){
   if(raw==null)return null;
   if(!raw||typeof raw!=='object'||Array.isArray(raw)||
     Object.keys(raw).some(k=>!['schema','seq','initiator','partner','actionId',
-      'phase','elapsed','createdAt','conversation','shared','pairPlan','consent','physicalPlan','familyPlan','automatic','familyIntent','companyIntent'].includes(k))||
+      'phase','elapsed','createdAt','queuedThrough','conversation','shared','pairPlan','consent','physicalPlan','familyPlan','automatic','familyIntent','companyIntent'].includes(k))||
     (raw.automatic!==undefined&&(raw.automatic!==true||(raw.companyIntent===true?raw.familyIntent!==undefined||raw.conversation!==undefined||!['talk','acquaint.chat','friend.tease','friend.confide'].includes(raw.actionId)||raw.shared&&raw.shared.mode!=='leisure':!restoreFamilySocialRef(raw.familyIntent))))||
     (raw.companyIntent!==undefined&&(raw.companyIntent!==true||raw.automatic!==true))||
     (raw.familyIntent!==undefined&&raw.automatic!==true)||
@@ -461,6 +508,9 @@ export function restoreAddressedSocial(raw,root){
     raw.schema!==ADDRESSED_SOCIAL_SCHEMA||
     !Number.isSafeInteger(raw.seq)||raw.seq<1||
     raw.seq>=root.actionQueues?.nextSeq||
+    (raw.queuedThrough!==undefined&&(raw.automatic||raw.familyPlan||raw.conversation||
+      !Number.isSafeInteger(raw.queuedThrough)||raw.queuedThrough<=raw.seq||
+      raw.queuedThrough>=root.actionQueues.nextSeq))||
     !['walking','using'].includes(raw.phase)||
     !Number.isFinite(raw.elapsed)||raw.elapsed<0||
     (raw.shared!==undefined&&(!validShared(raw.shared)||raw.conversation!==undefined||raw.actionId!=='talk'||
@@ -525,8 +575,8 @@ export function tickAddressedSocial(root,minutes){
   if(!hasTime(root,s)||!canMeet(root,s.initiator,s.partner)||
     phoneCallEngaged(root,s.initiator)||phoneCallEngaged(root,s.partner)||
     root.socialAction||actor(root,s.initiator).action||actor(root,s.partner).action||
-    (!s.conversation&&(pendingActions(root.actionQueues,s.initiator).length||
-      pendingActions(root.actionQueues,s.partner).length))||
+    (!s.conversation&&[s.initiator,s.partner].some(id=>
+      pendingActions(root.actionQueues,id).some(c=>c.seq<=s.seq||c.seq>(s.queuedThrough??s.seq))))||
     !actionAllowed(root,s.initiator,s.partner,s.actionId)||
     (s.shared&&!sharedAvailable(root,s.initiator,s.partner,s.shared))){
     cancelAddressedSocial(root);return false;

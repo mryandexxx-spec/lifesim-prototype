@@ -48,7 +48,7 @@ import {dialogueNeedsDecision} from './dialogue-decision.js';
 import {residentIdsForSimulation,savedAdditionalActor,extraReservesFurniture,
   tickAdditionalResidents,optionalResidentHobbyEligible,occupiedDiningSeats,additionalDiningPlan,tickIndependentSoloHousehold,setIndependentHouseholdControls} from './resident-activity-runtime.js';
 import {reconcileAdditionalSocialGraph,restoreAddressedSocial,
-  dispatchAddressedSocial,startFamilyAddressedSocial,startDiscretionaryAddressedSocial,tickAddressedSocial,additionalSocialEngaged,
+  stepPartnerWaits,dispatchAddressedSocial,startFamilyAddressedSocial,startDiscretionaryAddressedSocial,tickAddressedSocial,additionalSocialEngaged,
   cancelAddressedSocial} from './resident-social-runtime.js';
 import {DEMO_PROFILES,preferenceAffinity} from './trait-catalog.js';
 import {nextCareerShift} from './career-scheduler.js';
@@ -1071,24 +1071,26 @@ function advancePainting(root,id,minutes){
 /** Runtime-facing common clock/event seam. Legacy remains the production
  * executor. The independent executor requires an explicitly integrated root;
  * a plain parsed layout or an incomplete candidate cannot enter this path. */
-export function advanceHouseholdRuntime(root,minutes,automaticMealReceipts=null,ownerToken=undefined){
+export function advanceHouseholdRuntime(root,minutes,automaticMealReceipts=null,ownerToken=undefined,waitHost=null){
  const owner=requireNativeEffectOwner(root,ownerToken);
  const cursor=owner?captureNativeFinanceCursor(root):null;
  let events;
  if(isIndependentIntegratedHousehold(root)){
-  events=[];tickIndependentSoloHousehold(root,minutes,events,ownerToken);
- }else events=tickHousehold(root,minutes,automaticMealReceipts,ownerToken);
+  events=[];
+  if(tickIndependentSoloHousehold(root,minutes,events,ownerToken,waitHost)===null)return null;
+ }else events=tickHousehold(root,minutes,automaticMealReceipts,ownerToken,waitHost);
  if(owner)scopeNativeFinanceSince(root,cursor,owner);
  return events;
 }
 /** A single time step, applied to both actors without doubling the household clock. */
 // Optional ephemeral receipt sink for the scene; never serialized or used to admit an action.
-export function tickHousehold(root,minutes,automaticMealReceipts=null,ownerToken=undefined) {
+export function tickHousehold(root,minutes,automaticMealReceipts=null,ownerToken=undefined,waitHost=null) {
   prepareHouseholdEffectStep(root,ownerToken);
   if(root?.kind===INDEPENDENT_SOLO_KIND||root?.kind===DETACHED_HOUSEHOLD_KIND)
     throw new Error('Unsupported detached household runtime');
   // A paused or invalid tick must be completely side-effect free, including Mira's fields.
   if (root.paused || dialogueNeedsDecision(root) || !Number.isFinite(minutes) || minutes<=0) return;
+  if(!stepPartnerWaits(root,waitHost))return null;
   const biographySkills=biographySkillBefore(root,HOBBY_SKILLS,currentSkillLevel);
   reconcileArtMarket(root);
   // Preserve the actual verified TV-use window BEFORE the simulation action
@@ -1496,6 +1498,7 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null,ownerToken
   tickSocial(root,minutes);
   reconcileFamilySocial(root);
   const phoneEvents=progressPhoneCalls(root,root.minutes);
+  if(!waitHost)stepPartnerWaits(root);
   // One sports timeline for the whole household; UI and both residents only read it.
   settleHouseholdSportsTime(root,previousSportMinute,minutes,sportsViewing);
   applyWorkMoodContext(root,{additional:true});
