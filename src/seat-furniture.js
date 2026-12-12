@@ -3,18 +3,13 @@
  * Front of the chair is local -Z, like the original sofa. Both mesh and
  * procedural animation share one route, seat pose and occupied instance ID.
  */
-import {SOFA_APPROACH,SOFA_POSE} from './pose-config.js';
+import {SOFA_APPROACH,SOFA_POSE,PURCHASED_SEAT_PROFILES} from './pose-config.js';
 import {furniturePose,furniturePoint,furnitureInstance} from './furniture-transform.js';
 import {rotateLocal} from './furniture-catalog.js';
 import {diningChairPullOffset} from './dining.js';
 import {createSeatSurface,seatSlot} from './interaction-anchors.js';
 
-export const PURCHASED_SEAT_PROFILES=Object.freeze({
-  chair:Object.freeze({approachZ:-1.03,seatZ:-.04,seatHeight:.615,
-    rootLift:.265,width:.76,depth:.73}),
-  armchair:Object.freeze({approachZ:-1.22,seatZ:-.08,seatHeight:.63,
-    rootLift:.28,width:.96,depth:.95})
-});
+export {PURCHASED_SEAT_PROFILES};
 const clamp01=n=>Math.max(0,Math.min(1,Number.isFinite(n)?n:0));
 export function purchasedSeatPrefab(world,instanceId){
   const list=world?.furniture?.instances||world?.instances||[];

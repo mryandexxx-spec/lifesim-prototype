@@ -108,7 +108,7 @@ import {ROOF_STYLES,ROOF_MATERIALS,ROOF_PITCHES,ROOF_EAVES,
   roofContains,roofMeshGeometry} from './roof-construction.js';
 import {FURNITURE_CATALOG,ORIGINAL_FURNITURE,LEGACY_FURNITURE_IDS,
   instanceRect,furnitureRenderOrigin,rotateLocal} from './furniture-catalog.js';
-import {proposeFurnitureMove} from './furniture-layout.js';
+import {proposeFurnitureMove,projectFurniturePose} from './furniture-layout.js';
 import {furnitureSupportModel,supportAncestors,placeableObstacle,validateSupportHeight} from './furniture-attachments.js';
 import {placeableFor} from './furniture-placeables.js';
 import {supportSurfacesFor} from './furniture-support-surfaces.js';
@@ -7463,6 +7463,8 @@ async function boot() {
       'fixed-or-missing':'Встроенную кухню пока нельзя перемещать: она связана со стеной',
       reserved:'Предмет занят или уже указан в очереди действий',
       'room-bounds':'Слишком близко к стене или за пределами комнаты',
+      wall:'Предмет пересекает стену',
+      'blocked-opening':'Оставь проход свободным',
       collision:'Здесь уже стоит другая мебель',
       'resident-blocked':'Здесь стоит житель — перемести предмет в другое место',
       'pool-landing-blocked':'Предмет перекроет вход или выход из бассейна',
@@ -7484,6 +7486,7 @@ async function boot() {
       'unreachable-tv':'Нельзя подойти к экрану этого телевизора · выбери другое место',
       'unreachable-music':'К музыкальному центру не подойти · поверни его или освободи проход',
       'unreachable-seat':'К предмету нельзя подойти · освободи место спереди',
+      'unreachable-kitchen':'Оставь место для подхода к кухонной мебели',
       'kitchen-floor-support':'Перед кухонным предметом нужен пол на одном уровне · поверни или передвинь его',
       'unreachable-utility':'К этой мебели нельзя подойти · освободи место перед ней',
       'insufficient-credits':'Недостаточно пробных кредитов',
@@ -8077,6 +8080,7 @@ async function boot() {
   $('furnish-preview-turn').addEventListener('click',()=>{
     if(!shopOpen||!shopPlacing||!shopPose)return;
     shopPose=turnSupportPlacement(shopPose);
+    shopPose=floorDraft(shopPose,shopPose);
     shopSwipeRawPose=null;shopManualPose=true;renderMarket();
   });
   $('furnish-preview-auto').addEventListener('click',()=>{
@@ -8207,6 +8211,7 @@ async function boot() {
   $('furnish-owned-turn').addEventListener('click',()=>{
     if(!ownedPlacement)return;
     ownedPlacement.pose=turnSupportPlacement(ownedPlacement.pose);
+    ownedPlacement.pose=floorDraft(ownedPlacement.pose,ownedPlacement.pose);
     ownedSwipeRawPose=null;renderOwnedPlacement();
   });
   $('furnish-owned-auto').addEventListener('click',()=>{
@@ -8285,6 +8290,7 @@ async function boot() {
     if(!furnishMode||!canMoveFurniture(item))return;
     if(beginOwnedPlacement('move',item.instanceId)){
       ownedPlacement.pose=turnSupportPlacement(ownedPlacement.pose);
+      ownedPlacement.pose=floorDraft(ownedPlacement.pose,ownedPlacement.pose);
       renderOwnedPlacement();
     }
   });
@@ -9152,11 +9158,17 @@ async function boot() {
     const {near,far}=furnitureRay(pos);
     return furnitureFloorPoint(near,far);
   };
-  const supportDraftAt=(pos,yaw,fallback,source=null)=>{
+  const floorDraft=(raw,grid,source=null)=>{
+    const item=source||(ownedPlacement?editorItem(ownedPlacement.instanceId):
+      {prefabId:shopSelected,itemDefinitionId:shopSelectedItemId});
+    return projectFurniturePose(game.world,item,raw,grid,editDrag?.pose||ownedPlacement?.pose||shopPose);
+  };
+  const supportDraftAt=(pos,yaw,fallback,source=null,raw=null)=>{
     const item=source||(ownedPlacement?editorItem(ownedPlacement.instanceId):
       {prefabId:shopSelected,itemDefinitionId:shopSelectedItemId});
     const {near,far}=furnitureRay(pos);
-    return supportPlacementAtRay(game.world.furniture,item,near,far,yaw,item?.instanceId)||fallback;
+    return supportPlacementAtRay(game.world.furniture,item,near,far,yaw,item?.instanceId)||
+      floorDraft(raw||editorFloorAt(pos),fallback,item);
   };
   // Use the camera's own visible focus instead of a nullable screen ray.
   // A ray missing the floor used to disable the 3D preview after Buy on Safari.
@@ -9166,8 +9178,9 @@ async function boot() {
     if(!force&&now-lastShopCameraPreviewAt<100)return;
     lastShopCameraPreviewAt=now;
     const candidate=cameraPlacementPose(view,shopPose,'lot');
-    if(shopPose&&shopPose.x===candidate.x&&shopPose.z===candidate.z)return;
-    shopPose=candidate;shopManualPose=false;renderMarket();
+    const projected=floorDraft({x:view.centerX,z:view.centerZ},candidate);
+    if(shopPose&&shopPose.x===projected.x&&shopPose.z===projected.z)return;
+    shopPose=projected;shopManualPose=false;renderMarket();
   };
   const editorFurnitureAt=pos=>{
     const {near,far}=furnitureRay(pos);
@@ -9228,7 +9241,8 @@ async function boot() {
     const pt=editorFloorAt(gesturePoint(event));
     if(!pt)return true;
     const pose=supportDraftAt(gesturePoint(event),editDrag.pose.yaw,{x:snapFurnitureCoordinate(pt.x+editDrag.offsetX),
-      z:snapFurnitureCoordinate(pt.z+editDrag.offsetZ),yaw:editDrag.pose.yaw},editorItem(editDrag.instanceId));
+      z:snapFurnitureCoordinate(pt.z+editDrag.offsetZ),yaw:editDrag.pose.yaw},editorItem(editDrag.instanceId),
+      {x:pt.x+editDrag.offsetX,z:pt.z+editDrag.offsetZ});
     if(pose.x===editDrag.pose.x&&pose.z===editDrag.pose.z)return true;
     editDrag.pose=pose;
     if(ownedPlacement?.instanceId===editDrag.instanceId)ownedPlacement.pose=pose;
@@ -10711,7 +10725,7 @@ async function boot() {
         dx,dy,canvas.clientHeight,'lot');
       if(shopSwipeRawPose){
         const pose=supportDraftAt(gesturePoint(event),shopPose.yaw,{x:snapFurnitureCoordinate(shopSwipeRawPose.x),
-          z:snapFurnitureCoordinate(shopSwipeRawPose.z),yaw:shopPose.yaw});
+          z:snapFurnitureCoordinate(shopSwipeRawPose.z),yaw:shopPose.yaw},null,shopSwipeRawPose);
         if(pose.x!==shopPose.x||pose.z!==shopPose.z||JSON.stringify(pose.support??null)!==JSON.stringify(shopPose.support??null)){
           shopPose=pose;shopManualPose=true;renderMarket();
         }
@@ -10725,7 +10739,7 @@ async function boot() {
       if(ownedSwipeRawPose){
         const pose=supportDraftAt(gesturePoint(event),ownedPlacement.pose.yaw,{x:snapFurnitureCoordinate(ownedSwipeRawPose.x),
           z:snapFurnitureCoordinate(ownedSwipeRawPose.z),
-          yaw:ownedPlacement.pose.yaw});
+          yaw:ownedPlacement.pose.yaw},null,ownedSwipeRawPose);
         if(pose.x!==ownedPlacement.pose.x||pose.z!==ownedPlacement.pose.z||JSON.stringify(pose.support??null)!==JSON.stringify(ownedPlacement.pose.support??null)){
           ownedPlacement.pose=pose;renderOwnedPlacement();
         }

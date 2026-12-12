@@ -117,7 +117,7 @@ test('renderMarket visibly selects exactly one card and enables valid 3D placeme
 });
 test('shop selection and placement guidance is clear even when card list collapses',()=>{
   assert.match(game,/button.classList.toggle\('selected-product',active\)/);
-  assert.match(game,/shopPose=candidate;shopManualPose=false;renderMarket\(\)/);
+  assert.match(game,/shopPose=projected;shopManualPose=false;renderMarket\(\)/);
   assert.match(html,/id="furnish-placement-guide"/);
   assert.match(html,/id="furnish-placing-name"/);
   assert.match(css,/#furnish-stock > button.selected-product/);
@@ -134,4 +134,133 @@ test('all literal DOM selectors in live game code resolve to real HTML IDs',()=>
   for(const id of ids)assert.ok((html+dynamic).includes('id="'+id+'"')||dynamic.includes(".id='"+id+"'")||dynamic.includes("button('"+id+"'"),
     'Missing live DOM target #'+id+' (JavaScript would throw and abort the editor)');
   assert.match(html,/id="furnish-placement-controls" class="furnish-placement-controls"/);
+});
+
+import {furnitureSolidBounds,projectFurniturePose,proposeFurnitureMove} from '../src/furniture-layout.js';
+import {newConstructionWorld} from '../src/construction.js';
+import {restoreFurnitureWorld,rotateLocal,furnitureActionApproach} from '../src/furniture-catalog.js';
+import {MARKET_OFFERS,storeMarketItem,restoreMarketItem} from '../src/furniture-shop.js';
+import {createFurnitureEditor,snapFurnitureCoordinate} from '../src/furniture-editor.js';
+import {ACTOR_RADIUS,findPath} from '../src/navigation.js';
+
+const appliance=(sku,x,z,yaw=180)=>({
+  instanceId:'shop-'+sku.split('.')[0]+'-1',itemDefinitionId:sku,prefabId:sku.split('.')[0],
+  location:'home',x,z,yaw
+});
+const project=(world,item,raw,previous)=>projectFurniturePose(world,item,raw,
+  {x:snapFurnitureCoordinate(raw.x),z:snapFurnitureCoordinate(raw.z),yaw:item.yaw},previous);
+const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,a+' vs '+b);
+test('measured non-grid kitchen row is tangent through all four real rotations',()=>{
+  for(const yaw of [0,90,180,270]){
+    const construction=newConstructionWorld(),furniture=newFurnitureWorld(),world={furniture,construction};
+    const sink=appliance('sink.farm',9,0,yaw),stove=appliance('stove.modern',11,2,yaw);
+    furniture.instances.push(sink,stove);
+    const delta=rotateLocal(-.58-.4264800422,0,yaw);
+    const raw={x:9+delta.x+.04,z:delta.z-.05},before=JSON.stringify(furniture);
+    const pose=project(world,stove,raw);
+    const local=rotateLocal(pose.x-9,pose.z,(360-yaw)%360);
+    close(local.x,-.58-.4264800422);
+    close(Math.abs(local.z),.438192046-.42); // align the nearer parallel edge
+    const transaction=proposeFurnitureMove(furniture,stove.instanceId,pose,{construction});
+    assert.ok(transaction.ok,transaction.reason);
+    const saved=restoreFurnitureWorld(JSON.parse(JSON.stringify(transaction.world)));
+    const moved=saved.instances.at(-1);
+    assert.equal(moved.x,pose.x);assert.equal(moved.z,pose.z);
+    assert.equal(JSON.stringify(furniture),before);
+    const intrusion=rotateLocal(.003,0,yaw);
+    assert.equal(proposeFurnitureMove(furniture,stove.instanceId,{
+      ...pose,x:pose.x+intrusion.x,z:pose.z+intrusion.z},{construction}).reason,'collision');
+    for(const [id,action] of [[sink.instanceId,'wash'],[stove.instanceId,'cook']]){
+      const nav={furniture:saved,construction};
+      assert.ok(findPath({x:6,z:0},furnitureActionApproach(nav,action,id),nav)?.length);
+    }
+  }
+  assert.equal(ACTOR_RADIUS,.26);
+});
+
+test('same preview, purchase, move, history and storage preserve the measured wall row and wallet',()=>{
+  const construction=newConstructionWorld();
+  let world=newFurnitureWorld(),shop=newFurnitureShop();
+  const first=JSON.stringify(world),row=[];
+  for(const [id,x] of [['sink.farm',7],['stove.modern',8],['prep.oak',8.85]]){
+    const item=appliance(id,x,-3.7);
+    const pose=project({furniture:world,construction},item,item);
+    const q=buyMarketItem(world,shop,id,pose,{construction});
+    assert.ok(q.ok,id+' '+q.reason);
+    const bought=q.world.instances.at(-1),b=furnitureSolidBounds(bought);
+    assert.equal(bought.x,pose.x);assert.equal(bought.z,pose.z);close(b.minZ,-4.125);
+    if(row.length)close(furnitureSolidBounds(row.at(-1)).maxX,b.minX);
+    row.push(bought);world=q.world;shop=q.shop;
+  }
+  assert.equal(JSON.stringify(newFurnitureWorld()),first);
+  const bytes=JSON.stringify({world,shop}),prep=row[2],id=prep.instanceId;
+  assert.equal(buyMarketItem(world,shop,'sink.farm',row[0],{construction}).reason,'collision');
+  assert.equal(JSON.stringify({world,shop}),bytes);
+  const editor=createFurnitureEditor(world,shop);
+  assert.equal(editor.commit(id,{...prep,z:prep.z-.004},{construction}).reason,'wall');
+  assert.equal(editor.state().world.revision,world.revision);
+  assert.equal(editor.commit(id,{...prep,z:-1},{construction,lockedInstanceIds:[id]}).reason,'reserved');
+  assert.ok(editor.commit(id,{...prep,z:-1},{construction}).ok);
+  assert.deepEqual(editor.undo().world.instances,world.instances);
+  assert.equal(editor.redo().world.instances.at(-1).z,-1);
+  const stored=storeMarketItem(world,shop,id,{construction});assert.ok(stored.ok);
+  const restored=restoreMarketItem(stored.world,stored.shop,id,prep,{construction});
+  assert.ok(restored.ok);assert.deepEqual(restored.world.instances,world.instances);
+  assert.equal(restored.shop.credits,shop.credits);
+});
+
+test('wall, floor, corner and door guards use solid sections independent of actor clearance',()=>{
+  const furniture=newFurnitureWorld(),construction={...newConstructionWorld(),legacy:false};
+  const item=appliance('sink.farm',7,-1);furniture.instances.push(item);
+  const world={furniture,construction},quote=p=>proposeFurnitureMove(furniture,item.instanceId,p,{construction});
+  construction.wallEdges=[12,13,14,15].map(i=>({id:'h:'+i+',-7',axis:'h',i,j:-7}));
+  construction.wallEdges.push({id:'v:12,-6',axis:'v',i:12,j:-6});
+  const raw={x:6.7,z:-3.05},pose=project(world,item,raw);
+  close(pose.z,-3.01);close(pose.x,6.65);assert.ok(quote(pose).ok);
+  assert.equal(quote({...pose,x:pose.x-.005}).reason,'wall');
+  assert.equal(quote({...pose,z:-3.25}).reason,'wall');
+  construction.openings=[{type:'door',edgeIds:construction.wallEdges.slice(0,3).map(e=>e.id)}];
+  assert.equal(quote(pose).reason,'blocked-opening');
+  construction.wallEdges=[];construction.openings=[];
+  assert.ok(quote({...pose,z:-3.25}).ok);
+  construction.floorCells=construction.floorCells.filter(k=>k!=='13,-6');
+  assert.equal(quote(pose).reason,'room-bounds');
+});
+
+test('grid fallback, bounded capture and measured furniture rotations do not mutate saved fixtures',()=>{
+  const w=newFurnitureWorld(),before=JSON.stringify(w);
+  const item=appliance('sink.farm',7,0);
+  assert.deepEqual(project(w,item,{x:6.94,z:-2.09}),{x:7,z:-2,yaw:180});
+  const wall=project(w,item,{x:7,z:-3.71});
+  close(project(w,item,{x:7,z:-3.55},wall).z,wall.z);
+  assert.equal(project(w,item,{x:7,z:-3.5},wall).z,-3.5);
+  for(const offer of MARKET_OFFERS){
+    const base={...item,itemDefinitionId:offer.itemId,prefabId:offer.prefabId,yaw:0};
+    const a=furnitureSolidBounds(base);
+    if(FURNITURE_CATALOG[base.prefabId].walkThrough){assert.equal(a,null);continue;}
+    const b=furnitureSolidBounds({...base,yaw:90});
+    assert.ok(a.maxX>a.minX&&a.maxZ>a.minZ,offer.itemId);
+    close(b.maxX-b.minX,a.maxZ-a.minZ);close(b.maxZ-b.minZ,a.maxX-a.minX);
+  }
+  assert.equal(JSON.stringify(w),before);
+});
+
+test('tight placement leaves door swing and occupied kitchen approach clear',()=>{
+  const furniture=newFurnitureWorld(),construction=newConstructionWorld();
+  const sink=appliance('sink.farm',8,0),prep=appliance('prep.oak',10,0);
+  furniture.instances.push(sink,prep);
+  const quote=(x,z)=>proposeFurnitureMove(furniture,prep.instanceId,{x,z,yaw:180},{construction});
+  assert.equal(quote(8,1.05).reason,'unreachable-kitchen');
+  assert.equal(quote(3.43,-1.47).reason,'collision');
+  assert.ok(quote(8,-2.5).ok);
+});
+
+test('removed starter opening and adjacent remaining wall use the edited shell',()=>{
+  const furniture=newFurnitureWorld(),construction={...newConstructionWorld(),legacy:false,
+    starterRemoved:['starter:north:12','starter:north:13','starter:north:14','starter:north:15']};
+  const item=appliance('sink.farm',7,-2);furniture.instances.push(item);
+  const raw={x:7,z:-3.94};
+  const quote=x=>proposeFurnitureMove(furniture,item.instanceId,{...raw,x,yaw:180},{construction});
+  assert.ok(quote(7).ok);assert.equal(quote(9).reason,'wall');
+  close(project({furniture,construction},item,{x:9,z:-3.85}).z,-3.84);
 });

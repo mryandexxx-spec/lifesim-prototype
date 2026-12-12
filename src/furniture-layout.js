@@ -1,8 +1,8 @@
 /** F0 headless placement transaction; F1 UI will call this after safe preview. */
-import {FURNITURE_CATALOG,instanceRect,restoreFurnitureWorld,
+import {FURNITURE_CATALOG,furnitureProvenance,instanceRect,restoreFurnitureWorld,
   furnitureObstacles,furnitureActionApproach,requiresKitchenStandingFloor} from './furniture-catalog.js';
-import {ROOM,isWalkable,findPath} from './navigation.js';
-import {constructionContains} from './construction.js';
+import {ACTOR_RADIUS,isWalkable,findPath} from './navigation.js';
+import {BUILD_STEP,constructionWallSegments,starterShellOffset,constructionOpeningEdgeIds} from './construction.js';
 import {BED_SLOTS} from './bed-layout.js';
 import {furniturePoint} from './furniture-transform.js';
 import {musicListeningSpots,chooseMusicListeningSpot} from './music-listening.js';
@@ -10,11 +10,109 @@ import {diningSeatMatches,diningSeatApproach,isPermittedDiningTuck} from './dini
 import {MOUNTED_LIGHTS,mountedAnchorAt,lightingMountPose} from './mounted-lighting.js';
 
 import {isWindowPanel,quoteWindowMount} from './window-mount.js';
-import {furnitureSupportModel,supportDescendants,supportAncestors} from './furniture-attachments.js';
+import {meshyFurnitureFit,meshyFurnitureSpec,meshyFurnitureDisplaySku,meshyStarterFurnitureSku} from './meshy-furniture-policy.js';
+import {placeableObstacle,furnitureSupportModel,supportDescendants,supportAncestors} from './furniture-attachments.js';
 
 const validPose=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.z)&&[0,90,180,270].includes(p.yaw);
-const overlap=(a,b)=>Math.max(0,Math.min(a.maxX,b.maxX)-Math.max(a.minX,b.minX))*
-  Math.max(0,Math.min(a.maxZ,b.maxZ)-Math.max(a.minZ,b.minZ));
+// Occupied edges are independent of the padded navigation obstacles. Fit the
+// eight measured asset corners once in model space, then apply instance yaw.
+const fitted=new Map(),epsilon=.001;
+function assetFootprint(item){
+  const sku=meshyFurnitureDisplaySku(item.itemDefinitionId)||
+    (furnitureProvenance(item)==='starter'?meshyStarterFurnitureSku(item.prefabId):null);
+  const spec=meshyFurnitureSpec(sku);
+  if(!spec||spec.prefabId!==item.prefabId)return null;
+  if(fitted.has(sku))return fitted.get(sku);
+  const fit=meshyFurnitureFit(sku);
+  if(!fit||fit.mount!=='floor')return null;
+  const {min,max}=spec.bounds,{offset,scale}=fit;
+  const yaw=fit.rotationY*Math.PI/180,c=Math.cos(yaw),s=Math.sin(yaw);
+  const xs=[],zs=[];
+  for(const a of [min[0],max[0]])for(const b of [min[1],max[1]])for(const d of [min[2],max[2]]){
+    const x=a*scale.x,z=fit.rotationX===-90?-b*scale.y:d*scale.z;
+    xs.push(offset.x+c*x+s*z);zs.push(offset.z-s*x+c*z);
+  }
+  const rect={minX:Math.min(...xs),maxX:Math.max(...xs),minZ:Math.min(...zs),maxZ:Math.max(...zs)};
+  fitted.set(sku,rect);
+  return rect;
+}
+export function furnitureSolidBounds(item){
+  const def=FURNITURE_CATALOG[item?.prefabId];
+  if(!def||def.walkThrough||!validPose(item))return null;
+  return instanceRect(item,placeableObstacle(item)||assetFootprint(item)||def.footprint);
+}
+const overlapOn=(a,b,k)=>Math.min(a['max'+k],b['max'+k])-Math.max(a['min'+k],b['min'+k]);
+const penetrates=(a,b)=>overlapOn(a,b,'X')>epsilon&&overlapOn(a,b,'Z')>epsilon;
+
+// These are the visible structural faces, even with cutaway walls. On the
+// original unedited north/west runs the continuous baseboard protrudes.
+const starterLines={west:-4.97,east:14.25,north:-4.34,south:4.34};
+function boundary(state){
+  const open=constructionOpeningEdgeIds(state,['door','arch']);
+  const edited=new Set([...(state?.starterRemoved||[]),...constructionOpeningEdgeIds(state)]
+    .filter(id=>id.startsWith('starter:')).map(id=>id.split(':')[1]));
+  const lines=Object.fromEntries(Object.entries(starterLines).map(([side,line])=>
+    [side,line+starterShellOffset(state,side)]));
+  const walls=constructionWallSegments(state).map(({id,axis,i,j,starterSide:side})=>{
+    const vertical=axis==='v',start=(vertical?j:i)*BUILD_STEP;
+    const at=side?lines[side]:(vertical?i:j)*BUILD_STEP;
+    const portal=open.has(id);
+    // Reserve enough floor for a resident to stand inside a doorway.
+    const half=(side ? .08 : .07)+(portal ? ACTOR_RADIUS*2 : 0);
+    const trim=!edited.has(side)&&(side==='north'||side==='west') ? .135 : 0;
+    const min=at-half,max=at+half+trim;
+    return {portal,axis:vertical?'X':'Z',...(vertical
+      ?{minX:min,maxX:max,minZ:start,maxZ:start+BUILD_STEP}
+      :{minZ:min,maxZ:max,minX:start,maxX:start+BUILD_STEP})};
+  });
+  return {walls,floors:state?.legacy===false?new Set(state.floorCells):null};
+}
+function onFloor(b,floors){
+  if(!floors)return b.minX>=-5-epsilon&&b.maxX<=14.25+epsilon&&
+    b.minZ>=-4.325-epsilon&&b.maxZ<=4.325+epsilon;
+  const cell=p=>Math.floor(p/BUILD_STEP);
+  for(let i=cell(b.minX+epsilon);i<=cell(b.maxX-epsilon);i++)
+    for(let j=cell(b.minZ+epsilon);j<=cell(b.maxZ-epsilon);j++)
+      if(!floors.has(i+','+j))return false;
+  return true;
+}
+
+/** Project the unrounded gesture. Keep the editor grid away from contact.
+ * A previously captured face has a small release band to absorb touch jitter.
+ * A support plane has its own local coordinates and always takes precedence. */
+export function projectFurniturePose(world,item,raw,grid,previous=null){
+  if(!item||!validPose(grid)||grid.support||!Number.isFinite(raw?.x)||!Number.isFinite(raw?.z))return grid;
+  const b=furnitureSolidBounds({...item,support:null,x:raw.x,z:raw.z,yaw:grid.yaw});
+  if(!b)return grid;
+  const best={};
+  function offer(k,delta,priority){
+    const axis=k.toLowerCase(),value=raw[axis]+delta;
+    const held=previous?.yaw===grid.yaw&&Math.abs(previous[axis]-value)<1e-6;
+    if(Math.abs(delta)>(held ? .17 : .14))return;
+    const score=priority+Math.abs(delta)-(held ? .035 : 0);
+    if(!best[axis]||score<best[axis].score||score===best[axis].score&&value<best[axis].value)
+      best[axis]={score,value};
+  }
+  function consider(other,k,wall){
+    const cross=k==='X'?'Z':'X';
+    if(overlapOn(b,other,cross)<=epsilon)return;
+    const delta=other['max'+k]<=b['max'+k]?other['max'+k]-b['min'+k]:other['min'+k]-b['max'+k];
+    if(Math.abs(delta)>.17)return;
+    offer(k,delta,wall?0:1);
+    if(!wall&&Math.abs(delta)<=.14){
+      for(const edge of ['min','max'])offer(cross,other[edge+cross]-b[edge+cross],2);
+    }
+  }
+  for(const wall of boundary(world.construction).walls)if(!wall.portal)consider(wall,wall.axis,true);
+  const furniture=world.furniture||world;
+  const members=item.instanceId?supportDescendants(furniture,item.instanceId):null;
+  for(const other of furniture.instances){
+    if(other.location!=='home'||other.support||members?.has(other.instanceId))continue;
+    const solid=furnitureSolidBounds(other);
+    if(solid){consider(solid,'X',false);consider(solid,'Z',false);}
+  }
+  return {...grid,x:best.x?.value??grid.x,z:best.z?.value??grid.z};
+}
 /** Atomic and nonmutating. Busy/queued resources are supplied by the caller. */
 export function proposeFurnitureMove(world,instanceId,pose,options={}){
   const {lockedInstanceIds=[],residents=[],construction=null,outdoors=null}=options;
@@ -51,20 +149,29 @@ export function proposeFurnitureMove(world,instanceId,pose,options={}){
     candidate.instances[index]?.yaw!==pose.yaw)return {ok:false,reason:'invalid-pose'};
   const target=candidate.instances[index];
   const nav=construction?{furniture:candidate,construction,...(outdoors?{outdoors}:{})}:candidate;
-  const boxes=furnitureObstacles(candidate);
+  const byId=new Map(candidate.instances.map(i=>[i.instanceId,i]));
+  const boxes=furnitureObstacles(candidate).map(box=>{
+    const item=byId.get(box.instanceId);
+    // Keep motion envelopes (e.g. open fridge door) at full size.
+    return box.id===item.prefabId?{...box,...furnitureSolidBounds(item),envelope:box}:box;
+  });
+  function conflict(a,b){
+    // A chair needs its original pull-in clearance, even when the visible
+    // cushion is smaller. Only the approved front-facing tuck can share it.
+    if(a.id==='chair'&&b.id==='diningtable'||b.id==='chair'&&a.id==='diningtable')
+      return (penetrates(a,b)||penetrates(a.envelope,b.envelope))&&
+        !isPermittedDiningTuck(candidate,a.instanceId,b.instanceId);
+    return penetrates(a,b);
+  }
   const members=supportDescendants(candidate,instanceId),ancestors=supportAncestors(candidate,instanceId);
-  const mine=boxes.filter(box=>members.has(box.instanceId));
-  // Existing original shower/tables can have tiny legacy wall/footprint overlaps.
-  for(const b of mine){
-    if(construction?.legacy===false
-      ?![[b.minX+.06,b.minZ+.06],[b.maxX-.06,b.minZ+.06],
-          [b.minX+.06,b.maxZ-.06],[b.maxX-.06,b.maxZ-.06]].every(([x,z])=>constructionContains(construction,x,z))
-      :(b.minX<ROOM.minX-.05||b.maxX>ROOM.maxX+.05||
-      b.minZ<ROOM.minZ-.05||b.maxZ>ROOM.maxZ+.05))
-      return {ok:false,reason:'room-bounds'};
+  const {walls,floors}=boundary(construction);
+  for(const b of boxes){
+    if(!members.has(b.instanceId))continue;
+    if(!onFloor(b,floors))return {ok:false,reason:'room-bounds'};
+    const wall=walls.find(w=>penetrates(b,w));
+    if(wall)return {ok:false,reason:wall.portal?'blocked-opening':'wall'};
     if(boxes.some(other=>!members.has(other.instanceId)&&!ancestors.has(other.instanceId)&&
-      !(candidate.instances.find(i=>i.instanceId===b.instanceId)?.support&&candidate.instances.find(i=>i.instanceId===other.instanceId)?.support)&&overlap(b,other)>.025&&
-      !isPermittedDiningTuck(candidate,b.instanceId,other.instanceId)))
+      !(byId.get(b.instanceId).support&&byId.get(other.instanceId).support)&&conflict(b,other)))
       return {ok:false,reason:'collision'};
   }
   // Unlike H2 1.2u, a green shop preview cannot knowingly place a music
@@ -87,6 +194,20 @@ export function proposeFurnitureMove(world,instanceId,pose,options={}){
   // not move, erase or resize any pre-existing saved appliance.
   if(requiresKitchenStandingFloor(targetAction)&&construction?.schema===1&&!targetApproach)
     return {ok:false,reason:'kitchen-floor-support'};
+  // Protect existing accessible work positions as well as the new one.
+  // An old inaccessible appliance must not veto an unrelated edit.
+  const before=construction?{...nav,furniture:source}:source;
+  for(const item of candidate.instances){
+    const action=FURNITURE_CATALOG[item.prefabId].actionId;
+    if(item.location!=='home'||!requiresKitchenStandingFloor(action))continue;
+    const goal=furnitureActionApproach(nav,action,item.instanceId);
+    if(!goal)continue;
+    const moved=members.has(item.instanceId);
+    if(!moved&&!isWalkable(goal.x,goal.z,before))continue;
+    if(!isWalkable(goal.x,goal.z,nav))return {ok:false,reason:'unreachable-kitchen'};
+    if(moved&&residents.some(person=>Number.isFinite(person?.x)&&Number.isFinite(person.z)&&
+      !findPath(person,goal,nav)))return {ok:false,reason:'unreachable-kitchen'};
+  }
   // Moving a table must not create an overlapping dining pair with no side access.
   // Standalone tables and non-overlapping chairs retain their existing placement rules.
   const tuckedSeats=target.prefabId==='diningtable'
