@@ -39,7 +39,7 @@ import {createViewportHealth,viewportHealthLabel,viewportHealthReport,createSlee
 import {UI_TOUR_STORAGE_KEY,shouldShowTour} from './ui-onboarding.js';
 import {createTourUI} from './qsk-11-tour-ui.js';
 import {createTimeUI} from './qsk-11-time-ui.js';
-import {HUD_COMPACT_KEY,createHudPanel,mountR91Hud} from './hud-panel.js?v=ux3-r92-portrait1';
+import {HUD_COMPACT_KEY,createHudPanel,mountR91Hud,mountNeedPictures} from './hud-panel.js?v=ux3-r92-portrait1';
 import {readV1Save,writeV1Save} from './qsk-09-save-safety.js';
 import {openIndependentStorageSession,prepareIndependentCheckpointMigration} from './independent-migration-stage.js';
 import {acquireSaveLease,saveLeaseHeld,releaseSaveLease as releaseCitySaveLease,createCityNewGameSeed,captureCityMigration,prepareCityMigration,commitCityMigration} from './city/persistence-session.js';
@@ -3160,7 +3160,8 @@ function updateCareerHud(){
   workHud.textContent=(pending?.choiceId===null?'📩 Рабочая ситуация · ':'')+(status?.label||'');
 }
 const residentSwitch=$('dashboard').querySelector('.resident-switch');
-if(r91Candidate)r91Hud=mountR91Hud({document,element:$,
+mountNeedPictures(document);
+if(r91Candidate)r91Hud=mountR91Hud({document,element:$,onActiveTap:handleResidentPickerTap,
  mayInteract:()=>!dialogueNeedsDecision(game)&&!buildMode&&!furnishMode&&!outdoorMode,
  portraitKey:id=>registryPortraitKey(id,(!HOUSEHOLD_IDS.includes(id)||meshyPreferred&&loadingProgress.stages().some(stage=>stage.id===id&&stage.status==='ready'))?residentVisualOwner(game,id):null),
  readPortrait:key=>sharedRegistryPortraitCache(window).read(key),
@@ -3481,7 +3482,7 @@ function handleResidentPickerTap(id,event){
 for(const id of HOUSEHOLD_IDS)
  $('pick-'+id).addEventListener('click',event=>handleResidentPickerTap(id,event));
 document.addEventListener('pointerdown',event=>{
- if(!residentSwitch.contains(event.target))residentDoubleTap.clear();
+ if(!residentSwitch.contains(event.target)&&!$('r91-active')?.contains(event.target))residentDoubleTap.clear();
 },true);
 document.addEventListener('visibilitychange',()=>residentDoubleTap.clear());
 updateResidentPicker();

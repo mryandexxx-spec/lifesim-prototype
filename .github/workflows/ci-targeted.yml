@@ -1058,7 +1058,7 @@ jobs:
           if-no-files-found: warn
   ux3-r91-candidate:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && (github.head_ref == 'feat/ux3-r91-native-hud' || github.head_ref == 'fix/ux3-r91-home-panel-fit' || github.head_ref == 'fix/ux3-r91-phone-touch' || github.head_ref == 'feat/ux3-phone-device-r2' || github.head_ref == 'feat/ux3-button-press') && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && (github.head_ref == 'feat/ux3-r91-native-hud' || github.head_ref == 'fix/ux3-r91-home-panel-fit' || github.head_ref == 'fix/ux3-r91-phone-touch' || github.head_ref == 'feat/ux3-phone-device-r2' || github.head_ref == 'feat/ux3-button-press' || github.head_ref == 'fix/post-b3-07-hud-polish') && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble

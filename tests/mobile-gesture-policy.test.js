@@ -160,6 +160,6 @@ test('native game installs one mobile gesture/press owner and versions the depen
   const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   assert.match(game,/import \{installMobileGesturePolicy\} from '\.\/mobile-gesture-policy\.js\?v=ux3-06-press1'/);
   assert.equal((game.match(/installMobileGesturePolicy\(document\.querySelector\('\.app-shell'\),canvas\)/g)||[]).length,1);
-  assert.match(html,/src\/game\.js\?v=[^"]*ui-press1"/);
+  assert.match(html,/src\/game\.js\?v=[^"]*ui-press1-[^"]*needs-rail1"/);
   assert.doesNotMatch(game,/installButtonPressFeedback\(/,'the game must not install a second press owner');
 });
