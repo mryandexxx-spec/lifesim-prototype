@@ -213,3 +213,19 @@ test('busy invitation uses the actual bound checkpoint before allowing the next 
  const final=openIndependentStorageSession(f.adapter,'source','bound');
  assert.equal(final.status,'ready');assert.deepEqual(final.root.actionQueues,r.actionQueues);
 });
+
+import {conversationActor,conversationOptions,createConversation} from '../src/conversation-engine.js';
+test('the bound dialogue reads the addressed sender’s own charisma and excludes former residents',()=>{
+ let root=native();const p=ok(proposeCharacterCreation(root,{identity:{firstName:'Вера',lastName:'Тест',lifeStage:'adult'},personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}},loadHousehold));
+ root=ok(proposeResidentAdmission(p.root,p.id)).root;setHouseholdAutonomy(root,false);root=loadHousehold(copy(root));
+ activeResidentActor(root,p.id).skills={schema:1,xpById:{charisma:485}};
+ const f=storage(root),s=f.session,r=s.root;
+ for(const id of ['alex','mira',p.id])assert.ok(conversationActor(r,id)===activeResidentActor(r,id),id);
+ const c=createConversation('daily');
+ r.additionalSocial={initiator:p.id,partner:'mira',conversation:c};
+ const choices=conversationOptions(c,r);r.additionalSocial=null;
+ assert.equal(choices.find(o=>o.id==='daily.reframe').locked,false);
+ assert.equal(choices.find(o=>o.id==='daily.inspire').locked,true);
+ ok(s.residence({type:'move-out',id:p.id,confirmed:true}));
+ assert.equal(conversationActor(s.root,p.id),null);
+});

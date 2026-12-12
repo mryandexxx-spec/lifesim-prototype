@@ -16,31 +16,7 @@ import {markAcquainted,applySocialEvent} from '../src/social-graph.js';
 import {proposeFamilyPlan} from '../src/family-plans.js';
 import {queueAddressedConversation} from '../src/resident-social-runtime.js';
 import {isWalkable,isClearLine,findPath} from '../src/navigation.js';
-import {createLegacyLocalOwnerTopology} from '../src/city/live-owner-read.js';
-import {createNeighborhoodTopology} from '../src/city/neighborhood-content.js';
-import {parseCityEnvelope,readCitySourceFence} from '../src/city/persisted-state.js';
-import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
-
-// On a normal reload the original v1 bytes may become the immutable
-// source fence. Read the actual committed owner, including a city upgrade.
-async function savedHousehold(page){
- const bound=SAVE_KEY+'.population-v1';
- const [source,outer]=await page.evaluate(keys=>keys.map(k=>localStorage.getItem(k)),[SAVE_KEY,bound]);
- if(outer===null)return JSON.parse(source);
- const header=JSON.parse(outer);
- if(header.kind==='lifesim-city-save'){
-  const top=header.schema===2?createNeighborhoodTopology():createLegacyLocalOwnerTopology();
-  const result=parseCityEnvelope(outer,top.catalog,top.mapping,undefined,top.spatial);
-  assert.ok(result.ok,result.reason);
-  const fence=readCitySourceFence(result.envelope);
-  assert.ok(fence.ok);assert.equal(fence.source,source);
-  return result.root;
- }
- const store=new Map([[SAVE_KEY,source],[bound,outer]]);
- const result=openIndependentStorageSession({getItem:k=>store.get(k)??null,setItem:()=>assert.fail('read only')},SAVE_KEY,bound);
- assert.equal(result.status,'ready',result.reason);
- return result.root;
-}
+import {savedHousehold,decodeSavedHousehold} from './saved-dialogue-household.mjs';
 const sha=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
 if(process.env.LS06_EXPECTED_SHA)assert.equal(sha,process.env.LS06_EXPECTED_SHA);
 const out='artifacts/ls06-dialogue';mkdirSync(out,{recursive:true});
@@ -169,9 +145,14 @@ try{
    const page=await ctx.newPage();page.on('pageerror',e=>row.errors.push(e.message));page.on('crash',()=>row.errors.push('renderer crash'));
    const state=()=>savedHousehold(page);
    const panel=page.locator('#conversation-panel'),list=page.locator('#conversation-lines');
-   const ready=async()=>{await page.locator('#loading').waitFor({state:'hidden',timeout:85000});await panel.waitFor({state:'visible',timeout:15000});assert.equal(await panel.getAttribute('aria-modal'),'true');};
+   const ready=async()=>{await page.locator('#loading').waitFor({state:'hidden',timeout:85000});await panel.waitFor({state:'visible',timeout:15000});
+    await page.waitForFunction(()=>{
+     const s=window.__LifeSimWorldReadQA?.status();
+     return s?.ready&&s.lease&&s.adopted&&!s.reloading&&!s.locked;
+    },null,{timeout:30000});
+    assert.equal(await panel.getAttribute('aria-modal'),'true');};
    const tap=async(name)=>{const b=panel.getByRole('button',{name,exact:true});await b.scrollIntoViewIfNeeded();await b.tap({timeout:15000});};
-   const url='http://127.0.0.1:8765/'+(manualPause?'?furniture=qa&garden-start-paused=1':'');
+   const url='http://127.0.0.1:8765/?world-read=qa'+(manualPause?'&furniture=qa&garden-start-paused=1':'');
    await page.goto(url,{waitUntil:'domcontentloaded'});await ready();
    const dims=await page.evaluate(()=>({w:document.documentElement.scrollWidth,h:document.documentElement.scrollHeight,vw:innerWidth,vh:innerHeight}));
    assert.ok(dims.w<=dims.vw+1&&dims.h<=dims.vh+1,JSON.stringify(dims));
@@ -189,9 +170,31 @@ try{
    assert.equal((await state()).paused,manualPause,'choice preserves actual manual pause mode');
    await page.reload({waitUntil:'domcontentloaded'});await ready();assert.equal(session(await state()).turns.length,37);
    assert.ok((await panel.textContent()).includes('Работа и карьера'));
-   await tap(extra?'Прервать без результата':'Завершить разговор');
+   // WebKit can deliver the synthetic click after touchend. Observe the
+   // production handler on the very button that received the tap. Take both
+   // committed bytes and the live decision before an unpaused tick can run.
+   const label=extra?'Прервать без результата':'Завершить разговор';
+   const finish=panel.getByRole('button',{name:label,exact:true});
+   await finish.scrollIntoViewIfNeeded();
+   await finish.evaluate((button,key)=>{
+    button.addEventListener('click',()=>{
+     const qa=window.__LifeSimWorldReadQA;
+     window.decisionReceipt={owner:qa.status(),live:qa.rootBytes(),source:localStorage.getItem(key),
+      outer:localStorage.getItem(key+'.population-v1'),notice:document.querySelector('#toast').textContent};
+    },{once:true});
+   },SAVE_KEY);
+   await finish.tap({timeout:15000});
+   await page.waitForFunction(()=>window.decisionReceipt!=null,null,{timeout:15000});
    await panel.waitFor({state:'hidden',timeout:10000});
-   const final=await state();
+   const receipt=await page.evaluate(()=>window.decisionReceipt);
+   const live=JSON.parse(receipt.live),final=decodeSavedHousehold(receipt.source,receipt.outer);
+   row.decision={owner:receipt.owner,notice:receipt.notice,bound:receipt.outer!=null,
+     liveSession:Boolean(session(live)),savedSession:Boolean(session(final)),at:live.minutes};
+   flush();
+   assert.equal(Boolean(session(live)),false,'actual decision applied');
+   assert.equal(live.socialGraph.nextSeq,before+(extra?0:1));
+   assert.equal(live.minutes,at);
+   assert.equal(Boolean(session(await state())),false,'current owner has no open conversation');
    assert.equal(Boolean(session(final)),false,'conversation is settled or cancelled');
    assert.equal(final.socialGraph.nextSeq,before+(extra?0:1),'exactly one finish receipt or zero on cancel');
    assert.equal(final.paused,manualPause,'finish/cancel preserves actual manual pause mode');
