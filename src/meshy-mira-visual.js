@@ -432,6 +432,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
         if(seat)state.seatRuntime?.plantGroundedFeet({
           seat,weight:sofaWeight,scale:state.base.scale
         });
+        if(kitchenFrame?.kind==='meal')state.kitchenRuntime?.restorePaused?.();
         return true;
       }
       const bedding=actionId==='bed'||bedBusy;
