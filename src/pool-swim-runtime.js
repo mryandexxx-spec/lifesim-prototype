@@ -19,8 +19,8 @@ export const SWIM_EFFECTS=POOL_ACTIVITIES.swim.effects;
 export const SWIM_START=Object.freeze({energy:30,bladder:25});
 export const SWIM_EMERGENCY=Object.freeze({energy:12,bladder:10});
 export const SWIM_MAX_WAIT_MINUTES=60;
-// A completed swim must not spend an hour waiting behind a dry occupant.
-const COMPLETED_SHORE_WAIT_MINUTES=7;
+// A former partner may be standing on the only landing after a cancellation.
+const SHORE_RETRY_MINUTES=7;
 const STAGES=['approaching','waiting','entering','swimming','exiting','recovering'];
 const validCell=n=>Number.isSafeInteger(n)&&n>=0&&n<3072;
 const validPoint=p=>Number.isFinite(p?.x)&&Number.isFinite(p?.z);
@@ -340,7 +340,7 @@ function waitForPoolExit(root,id,a,minutes,reason){
   const exits=poolAccessPoints(root.world,a.poolId);
   const dryCongested=exits.length>0&&exits.every(p=>!poolLandingClear(root,id,p.dryApproach));
   const finished=!a.exitRequested&&a.waterElapsed>=poolProfile(a).minutes-1e-9;
-  if(dryCongested&&finished&&a.waitElapsed>=COMPLETED_SHORE_WAIT_MINUTES)
+  if(dryCongested&&(finished||a.waterPair)&&a.waitElapsed>=SHORE_RETRY_MINUTES)
     recover(root,id,'occupied-landing');
   else if(a.waitElapsed>=SWIM_MAX_WAIT_MINUTES)
     recover(root,id,dryCongested?'occupied-landing':reason);

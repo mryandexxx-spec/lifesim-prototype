@@ -309,3 +309,26 @@ test('a late dry withdrawal cannot leave an orphaned swim in a checkpoint',()=>{
   assert.ok(s.write().ok);assert.equal(r.socialGraph.nextSeq,n);
  }
 });
+for(const stopId of ['resident_3','resident_4']){
+ test('cancelled pair does not queue for an hour behind its own partner on the only landing: '+stopId,()=>{
+  const id='resident_3',peer='resident_4';
+  let r=four();
+  const seq=r.socialGraph.nextSeq;
+  assert.ok(enqueueAction(r.actionQueues,id,{...task('chat',peer),queuedAt:r.minutes}));
+  stepUntil(r,()=>getActor(r,id).action?.waterElapsed>2);
+  assert.ok(requestPoolExit(r,stopId));
+  r=restore(r);
+  const a=getActor(r,id),b=getActor(r,peer);
+  stepUntil(r,()=>!a.action||!b.action,50);
+  // One stationary resident occupies the only ladder. The second can
+  // use the same safe shoreline fallback as a completed pair.
+  const second=a.action?a:b;
+  assert.equal(second.action?.stage,'exiting');
+  stepUntil(r,()=>second.action?.stage==='recovering',25);
+  assert.ok(second.action.exitRequested);
+  assert.ok(validateCheckpointPoolSwim(r,second===a?id:peer));
+  stepUntil(r,()=>!a.action&&!b.action,30);
+  assert.ok(Math.hypot(a.position.x-b.position.x,a.position.z-b.position.z)>.4);
+  assert.equal(r.socialGraph.nextSeq,seq);
+ });
+}
