@@ -1,3 +1,4 @@
+import {claimedWater} from './pool-course.js';
 import {activeResidentActor,activeResidentEntries} from './resident-registry.js';
 /** LOT-D2a: pure, bounded aquatic navigation and admission planning.
  * Land A* is intentionally never reused *inside* water. No PlayCanvas,
@@ -179,12 +180,12 @@ export function planPoolExit(world,poolId,fromCell,{blockedFixtureIds=[],
  * verified nearest dry fallback for a controlled rescue in D2b.
  * This function never changes actor position or any save by itself.
  */
-export function planPoolRecovery(world,poolId,fromCell,{dryAvailable=()=>true}={}){
+export function planPoolRecovery(world,poolId,fromCell,{dryAvailable=()=>true,blockedCells=[]}={}){
   const pool=poolOf(world,poolId);
   if(!pool||!validCell(fromCell)||!pool.cells.includes(fromCell))return null;
   let best=null,shortest=Infinity;
   for(const {cell,side} of poolBoundaryEdges(pool.cells)){
-    const route=findPoolWaterPath(world,poolId,fromCell,cell);
+    const route=findPoolWaterPath(world,poolId,fromCell,cell,{blockedCells});
     if(!route)continue;
     const vec=SIDES[side],center=pointOf(cell);
     const dryApproach={x:center.x+vec[0]*.54,z:center.z+vec[1]*.54};
@@ -195,6 +196,8 @@ export function planPoolRecovery(world,poolId,fromCell,{dryAvailable=()=>true}={
     }
   }
   if(best)return best;
+  // A transient lease must never turn a valid assisted route into rescue.
+  if(blockedCells.length&&planPoolRecovery(world,poolId,fromCell)?.waterPath.length)return null;
   const fallback=nearestWalkable(pointOf(fromCell),world);
   return fallback&&isWalkable(fallback.x,fallback.z,world)&&dryAvailable(fallback)
     ?{kind:'emergency-rescue',waterPath:[],dryApproach:fallback}:null;
@@ -216,7 +219,7 @@ export function planPoolAdmission(root,residentId,poolId,{jump=false,fixtureId=n
     if(action?.id!=='swim'||action.poolId!==poolId)continue;
     if(['entering','exiting'].includes(action.stage)&&action.fixtureId)
       blockedFixtureIds.push(action.fixtureId);
-    if(Array.isArray(action.slotCells))reservedCells.push(...action.slotCells);
+    if(Array.isArray(action.slotCells))reservedCells.push(...action.slotCells,...claimedWater(action));
   }
   // No second actor may overtake an older HEAD command for the same pool.
   const own=root.actionQueues?.byResident?.[residentId]?.[0];
