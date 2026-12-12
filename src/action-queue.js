@@ -38,6 +38,41 @@ const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const count=n=>Number.isSafeInteger(n)&&n>=1&&n<=1000000000;
 const known=(o,k)=>typeof k==='string'&&Object.hasOwn(o,k);
 const pair=(id,targetId)=>validPersonId(id)&&validPersonId(targetId)&&id!==targetId;
+export const PARTNER_WAIT_MINUTES=10;
+export const pairInvitation=task=>['social','conversation','branch','shared'].includes(task?.type);
+function restoredWait(id,task,wait){
+  if(!pairInvitation(task)||!record(wait)||Object.keys(wait).length!==4||
+    wait.owner!==id||wait.seq!==task.seq||!Number.isFinite(wait.left)||
+    wait.left<0||wait.left>PARTNER_WAIT_MINUTES||
+    !(wait.since===null||Number.isFinite(wait.since)&&wait.since>=0&&wait.since<=1e7))return null;
+  return {owner:id,seq:task.seq,left:wait.left,since:wait.since};
+}
+
+/** Observe only the exact pending head. No mutation on ordinary running ticks.
+ * A null start is a suspended budget while the sender is occupied. Removal
+ * belongs to the caller's existing queue transaction, never to the clock. */
+export function observePartnerWait(queues,id,task,reason,now){
+  if(!pairInvitation(task)||queues?.byResident?.[id]?.[0]!==task||
+    !Number.isFinite(now)||now<0||now>1e7)return false;
+  const prior=task.partnerWait;
+  const wait=restoredWait(id,task,prior);
+  const started=wait?.since!=null&&wait.since<=now;
+  const left=started?Math.max(0,wait.left-(now-wait.since)):wait?.left??PARTNER_WAIT_MINUTES;
+  if(reason==='busy'){
+    if(left<=1e-8)return true;
+    if(started)return false;
+    task.partnerWait={owner:id,seq:task.seq,left,since:now};
+  }else if(reason==='suspend'&&wait){
+    if(wait.since===null)return false;
+    task.partnerWait={owner:id,seq:task.seq,left,since:null};
+  }else{
+    if(!prior)return false;
+    delete task.partnerWait;
+  }
+  markQueueMutation(queues,id);
+  return false;
+}
+
 export function sanitizeQueueCommand(id,raw,persons){
   if(!record(raw)||!Array.isArray(persons)||!persons.includes(id))return null;
   const type=raw.type;
@@ -182,6 +217,11 @@ export function restoreActionQueues(raw,personIds=[]){
       q.byResident[id].push({seq:item.seq,...sanitized});
     }
     q.byResident[id].sort((a,b)=>a.seq-b.seq);
+    const head=q.byResident[id][0],first=raw.byResident[id][0];
+    if(head&&first?.seq===head.seq&&first.partnerWait){
+      const wait=restoredWait(id,head,first.partnerWait);
+      if(wait)head.partnerWait=wait;
+    }
   }
   // Optional schema-1 extension: retired-but-recoverable commands remain in
   // the user's saved plan, outside active FIFO. Legacy saves simply have none.
@@ -224,6 +264,7 @@ export function parkQueuedHead(queues,residentId,seq,reason,at=0){
     !active.length||active[0].seq!==seq||active[0].type==='travel'||parked.length>=MAX_BLOCKED_QUEUE)return false;
   markQueueMutation(queues,residentId);
   const task=active.shift();
+  delete task.partnerWait;
   parked.push({...task,blockedReason:reason,
     blockedAt:Number.isFinite(at)&&at>=0?Math.min(at,1000000000):0});
   if(queues.schema===2)parked.sort((a,b)=>a.seq-b.seq);
@@ -405,6 +446,7 @@ export function restoreTravelActionQueues(raw,personIds,homeLotId){
     for(const row of pending){
       if(!count(row?.seq)||row.seq<=prev||row.seq>=raw.nextSeq||seen.has(row.seq))return null;
       prev=row.seq;seen.add(row.seq);
+      if(row!==pending[0]&&Object.hasOwn(row,'partnerWait'))return null;
       if(row.type==='travel'){if(!validTravelRef(row))return null;}
       else plain.byResident[id].push(row);
     }

@@ -71,7 +71,7 @@ test('1.0q: simulation time and animation stop while player has decisions',()=>{
   assert.equal(gates.length,1,'unique actual frame activation gate');
   const expression=gates[0][1];
   const baseline={
-    v1WriteUncertain:false,boundWriteUncertain:false,mobR4QA:true,
+    v1WriteUncertain:false,boundWriteUncertain:false,mobR4QA:true,portablePreviewPaused:false,
     bootReadyToSave:true,saveWriteLease:true,saveStorageLocked:false,restoreReloadPending:false,
     game:{paused:false},casCreation:{isOpen:()=>false},casStartupPending:false,furnishMode:false,
     dialogueNeedsDecision:()=>false,careerPhone:{interviewNeedsDecision:()=>false},
@@ -84,7 +84,7 @@ test('1.0q: simulation time and animation stop while player has decisions',()=>{
     assert.equal(evaluate({mobR4QA:false,[key]:false}),false,'V1 requires '+key);
   assert.equal(evaluate({mobR4QA:false,restoreReloadPending:true}),false,'retired V1 cannot advance');
   const blockers={
-    v1WriteUncertain:true,boundWriteUncertain:true,bootReadyToSave:false,saveWriteLease:false,
+    v1WriteUncertain:true,boundWriteUncertain:true,bootReadyToSave:false,saveWriteLease:false,portablePreviewPaused:true,
     saveStorageLocked:true,restoreReloadPending:true,game:{paused:true},
     casCreation:{isOpen:()=>true},casStartupPending:true,furnishMode:true,
     dialogueNeedsDecision:()=>true,careerPhone:{interviewNeedsDecision:()=>true},
@@ -95,13 +95,15 @@ test('1.0q: simulation time and animation stop while player has decisions',()=>{
   for(const key of ['v1WriteUncertain','boundWriteUncertain'])
     assert.equal(evaluate({mobR4QA:false,[key]:true}),false,'uncertain save stops V1 frame: '+key);
   assert.ok(gameSource.includes('shiftSummary.flush();'));
-  assert.ok(gameSource.includes('const frameActive=active&&!buildMode&&!outdoorMode;'));
-  assert.ok(gameSource.includes('const animDt=active?dt:0;'));
+  assert.ok(gameSource.includes('const frameActive=active&&!buildMode&&!outdoorMode&&!world03MapPause&&!world03VisualFault;'));
+  assert.ok(gameSource.includes('const animDt=active&&!world03MapPause&&!world03VisualFault?dt:0;'));
   assert.ok(gameSource.includes('const frameAnimDt=buildMode||outdoorMode?0:animDt;'));
   // PF-15: decision gates are checked again before every fixed quantum.
   assert.match(gameSource,/if\(frameActive\)\{\s*accumulator\+=dt;/);
-  assert.match(gameSource,/while\(accumulator>=\.10\/3\)\{\s*if\(dialogueNeedsDecision\(game\)\|\|careerPhone\.interviewNeedsDecision\(\)\|\|shiftSummary\.isOpen\(\)\)\{\s*accumulator=0;break;\s*\}\s*const speed=householdSpeed\.read\(game\);/);
-  assert.ok(gameSource.includes('advanceHouseholdRuntime(game,.30,automaticMealReceipts)||[];'));
+  assert.match(gameSource,/while\(accumulator>=\.10\/3\)\{\s*if\(dialogueNeedsDecision\(game\)\|\|careerPhone\.interviewNeedsDecision\(\)\|\|shiftSummary\.isOpen\(\)\|\|world03MapPause\|\|world03VisualFault\|\|saveStorageLocked\)\{\s*accumulator=0;break;\s*\}\s*const speed=householdSpeed\.read\(game\);/);
+  assert.ok(gameSource.includes('const careerEvents=advanceWorld03Quantum(automaticMealReceipts);'));
+  assert.ok(gameSource.includes('advanceHouseholdRuntime(game,.30,receipts,captureNativeEffectOwner(game,legacyOwnerTopology),partnerWaitHost);'));
+  assert.ok(gameSource.includes('if(careerEvents===null){accumulator=0;break;}'));
   assert.ok(gameSource.includes('renderPauseButton();'));
 });
 test('1.0q: UI choice can be confirmed despite manual pause without lifting saved pause',()=>{

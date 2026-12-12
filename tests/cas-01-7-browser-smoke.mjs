@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {chromium} from 'playwright';
+import {isIndependentSoloHousehold} from '../src/resident-registry.js';
+import {savedHousehold} from './saved-dialogue-household.mjs';
 import {newHousehold,loadHousehold,getActor,tickHousehold,setHouseholdAutonomy} from '../src/household.js';
 import {startConversation,arriveSocial} from '../src/relationships.js';
 import {isWalkable,isClearLine} from '../src/navigation.js';
@@ -286,7 +288,7 @@ try{
   page.on('pageerror',e=>errors.push(e.message));page.on('crash',()=>errors.push('WebGL crashed'));
   await page.goto('http://127.0.0.1:8765/?pf-10a=qa',{waitUntil:'domcontentloaded'});
   await page.locator('#loading').waitFor({state:'hidden',timeout:80000});
-  const stored=async()=>JSON.parse(await page.evaluate(key=>localStorage.getItem(key),SAVE_KEY));
+  const stored=()=>savedHousehold(page);
   if(extra){
    await page.locator('#pick-resident_3').tap();
    // Default R9.1: enter the unchanged native profile via its visible menu command.
@@ -343,10 +345,14 @@ try{
   assert.equal(saved.minutes,minute,'mandatory choice freezes simulation over reload');
   await choices.getByRole('button',{name:'Завершить разговор',exact:true}).tap();
   saved=await stored();
-  assert.equal(saved.socialAction,null);
+  if(isIndependentSoloHousehold(saved))assert.ok(saved.socialAction==null);
+  else assert.equal(saved.socialAction,null);
   assert.equal(saved.additionalSocial,null);
   assert.equal(saved.socialGraph.nextSeq,seq+1);
-  assert.equal(saved.version,1);
+  if(!isIndependentSoloHousehold(saved))assert.equal(saved.version,1);
+  assert.ok(getActor(saved,a).skills.xpById.charisma>=485);
+  assert.equal(getActor(saved,b).skills.xpById.charisma,1360);
+  assert.equal(JSON.parse(await page.evaluate(key=>localStorage.getItem(key),SAVE_KEY)).version,1);
   assert.deepEqual(errors,[],width+'x'+height+' '+a+' JS errors');
   await context.close();
  }

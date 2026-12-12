@@ -176,7 +176,14 @@ export function mountR91Hud({document:doc,element:$,mayInteract,onActiveTap,read
   if(selected!==id){selected=id;expanded=false;queueKey='';}
   planData={owner:name,heading,pending,blocked};
   const v=r91ActionIcon(heading),key=v.id+'|'+v.short+'|'+heading;
-  if(currentKey!==key){currentKey=key;current.innerHTML=glyphMarkup(v);current.title=heading;}
+  if(currentKey!==key){
+    currentKey=key;current.innerHTML=glyphMarkup(v);current.title=heading;
+    if(heading.startsWith('Ждёт · ')){
+      const text=current.querySelector('span');
+      text.textContent=heading.replace(' · ',' ');
+      Object.assign(text.style,{maxWidth:'100%',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'});
+    }
+  }
   const nk=JSON.stringify([pending,blocked,expanded,id]);
   if(next.dataset.key!==nk){next.dataset.key=nk;paintQueue();}
  }
