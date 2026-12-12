@@ -239,3 +239,26 @@ test('two blocked senders expire independently even when one transaction replace
  assert.deepEqual(expired,[head.seq,other.seq]);
  assert.deepEqual(pendingActions(r.actionQueues,from),[]);
 });
+
+import {queueAddressedShared} from '../src/resident-social-runtime.js';
+for(const reachable of [false,true])test('only an admissible older invitation takes precedence over the partner’s own FIFO '+reachable,()=>{
+ const r=household(4),a='resident_3',b='resident_4';
+ setHouseholdAutonomy(r,false);r.paused=r.otherSim.paused=false;
+ const first=r.population.residentsById[a].actor,second=r.population.residentsById[b].actor;
+ first.position={x:7,z:1};second.position={x:8,z:1};
+ const invite=reachable?queueAddressedSocial(r,a,b,'talk'):queueAddressedShared(r,a,b,'leisure','tv');
+ assert.ok(invite);
+ const meal=enqueueAction(r.actionQueues,b,{type:'object',actionId:'fridge'});
+ assert.ok(meal.seq>invite.seq);
+ for(let i=0;i<5;i++)tickHousehold(r,.3);
+ if(reachable){
+  assert.equal(r.additionalSocial?.seq,invite.seq);
+  assert.equal(pendingActions(r.actionQueues,b)[0]?.seq,meal.seq);
+  assert.equal(second.action,null);
+ }else{
+  assert.equal(r.additionalSocial,null);
+  assert.equal(second.action?.id,'fridge');
+  assert.equal(pendingActions(r.actionQueues,b).length,0);
+  assert.equal(pendingActions(r.actionQueues,a)[0]?.seq,invite.seq);
+ }
+});

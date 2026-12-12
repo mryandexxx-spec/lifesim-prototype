@@ -182,7 +182,7 @@ import {romanceStatus,romanceLoveDescription,romanceClimate,romanceAvailability,
   setRomancePreference,romancePreferenceSummary} from './romance.js';
 import {enqueueAction,pendingActions,removeQueuedAction,dispatchActionQueues,MAX_ACTION_QUEUE,
   blockedActions,parkQueuedHead,parkInterruptedAction,prepareQueueEdit,queueMutationRevision,createQueueEditGate,
-  pairInvitation,MAX_BLOCKED_QUEUE} from './action-queue.js';
+  MAX_BLOCKED_QUEUE} from './action-queue.js';
 import {newSocialWalkGuard,inspectSocialWalk,recoverableSocialCommand} from './queue-rescue.js';
 import {newQueuedHeadGuard,inspectQueuedHead} from './qsk-07-fairness.js';
 import {newWalkGuard,resetWalkGuard,walkingRetryAllowed} from './qsk-07-fairness.js';
@@ -252,7 +252,7 @@ import {createNeighborhoodMapUI} from './city/neighborhood-map.js';
 import {spatialContext,residentAtHome,residentEnvironment} from './city/spatial-context.js';
 import {requireDurableTravelHandoffs,prepareNativeTravelHandoff} from './city/spatial-runtime.js';
 import {cityToLocal} from './city/catalog.js';
-import {addressedSocialPeers,addressedBranchChoices,queueAddressedSocial,queueAddressedShared,queueAddressedConversation,finishAddressedConversation,cancelAddressedSocial} from './resident-social-runtime.js';
+import {earlierReadyInvitation,addressedSocialPeers,addressedBranchChoices,queueAddressedSocial,queueAddressedShared,queueAddressedConversation,finishAddressedConversation,cancelAddressedSocial} from './resident-social-runtime.js';
 import { HOUSEHOLD_IDS, RESIDENT_NAMES, newHousehold, loadHousehold, getActor, getActorName,
   selectResident, furnitureAvailable, chooseResidentAction, setHouseholdAutonomy, advanceHouseholdRuntime,
   residentAutonomousChoice,residentMealSequence,tryResidentOptionalActivity,preferredSoloHobbyBeforeTalk,recordResidentGardenStart,
@@ -6585,11 +6585,7 @@ async function boot() {
         if(!HOUSEHOLD_IDS.includes(residentId)||game.socialAction||
            [game.additionalSocial?.initiator,game.additionalSocial?.partner].includes(residentId)||
            residentUnavailableForHome(game,residentId))return false;
-        if(residentIdsForSimulation(game).some(id=>!HOUSEHOLD_IDS.includes(id)&&
-          pairInvitation(pendingActions(game.actionQueues,id)[0])&&
-          pendingActions(game.actionQueues,id)[0].targetId===residentId&&
-          pendingActions(game.actionQueues,id)[0].seq<command.seq&&
-          !residentUnavailableForHome(game,id)&&!getActor(game,id)?.action))return false;
+        if(earlierReadyInvitation(game,residentId,command.seq))return false;
         if((routeRetryAt.get(command.seq)||0)>performance.now())return false;
         const actor=getActor(game,residentId);
         if(actor.action||sofaStates[residentId].progress>0||

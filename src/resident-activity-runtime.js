@@ -4,7 +4,7 @@ import {validateSpatialRuntime,dispatchNativeTravel,tickNativeSpatialResident,ou
 import {progressPhoneCalls,phoneCallEngaged} from './phone-calls.js';
 import {gameDayIndex} from './calendar-core.js';
 import {dialogueNeedsDecision} from './dialogue-decision.js';
-import {stepPartnerWaits,independentSocialEnabled,independentSocialCommand,independentSocialStateSupported,dispatchAddressedSocial,tickAddressedSocial,enableIndependentAddressedSocial,startFamilyAddressedSocial,startDiscretionaryAddressedSocial,cancelAddressedSocial} from './resident-social-runtime.js';
+import {earlierReadyInvitation,stepPartnerWaits,independentSocialEnabled,independentSocialCommand,independentSocialStateSupported,dispatchAddressedSocial,tickAddressedSocial,enableIndependentAddressedSocial,startFamilyAddressedSocial,startDiscretionaryAddressedSocial,cancelAddressedSocial} from './resident-social-runtime.js';
 import {residentMealSequence} from './household.js';
 import {bindIndependentCareerScope,independentCareerScopeMatches} from './career-state.js';
 import {restoreRecruitmentSystem} from './career-recruitment.js';
@@ -66,7 +66,7 @@ import {BED_SLOT_IDS,BED_SLOTS,validBedSlot} from './bed-layout.js';
 import {BED_ENTER_SECONDS} from './bed-transition.js';
 import {furniturePoint} from './furniture-transform.js';
 import {dispatchActionQueues,pendingActions,queueHeads,parkQueuedHead,
-  pairInvitation,parkInterruptedAction} from './action-queue.js';
+  parkInterruptedAction} from './action-queue.js';
 import {newQueuedHeadGuard,resetQueuedHeadGuard,inspectQueuedHead,
   newWalkGuard,resetWalkGuard,inspectWalkingAction,walkingRetryAllowed}
   from './qsk-07-fairness.js';
@@ -939,11 +939,7 @@ export function dispatchAdditionalResidentQueues(root){
       if(!ids.has(id)||!residentAtHome(root,id)||isIndependentIntegratedHousehold(root)&&phoneCallEngaged(root,id)||['departing','waiting','working','returning'].includes(
         root.careerSystem?.byResident?.[id]?.currentShift?.phase)||root.socialAction||
         [root.additionalSocial?.initiator,root.additionalSocial?.partner].includes(id))return false;
-      if(queueHeads(root.actionQueues).some(({residentId,command:invite})=>
-        residentId!==id&&residentAtHome(root,residentId)&&pairInvitation(invite)&&invite.targetId===id&&
-        invite.seq<command.seq&&residentIdsForSimulation(root).includes(residentId)&&
-        !['departing','waiting','working','returning'].includes(root.careerSystem?.byResident?.[residentId]?.currentShift?.phase)&&
-        !(savedResidentActor(root,residentId))?.action))return false;
+      if(earlierReadyInvitation(root,id,command.seq))return false;
       if(command.type==='pool'&&Number.isFinite(command.queuedAt)&&root.minutes-command.queuedAt>=SWIM_MAX_WAIT_MINUTES){
         parkQueuedHead(root.actionQueues,id,command.seq,'resource-busy',root.minutes);return false;
       }

@@ -281,6 +281,14 @@ const canBegin=(root,id,command)=>{
     (pendingActions(root.actionQueues,peer)[0]?.seq??Infinity)<command.seq)return false;
   return command.type==='shared'&&paired(command)?Boolean(addressedHobbyPlan(root,id,peer,command)):Boolean(approach(root,id,peer));
 };
+// The partner's personal dispatcher runs before addressed admission. Yield
+// only to a pair that the same native dispatcher could actually start now.
+// A missing place at the TV, for instance, is not a reservation on a person.
+export function earlierReadyInvitation(root,target,seq){
+  return queueHeads(root.actionQueues).some(({residentId,command})=>
+    command.seq<seq&&command.targetId===target&&pairInvitation(command)&&
+    canBegin(root,residentId,command));
+}
 function stationFree(root,a,b,target){
  return Object.entries(allActors(root)).every(([id,p])=>id===a||id===b||p.action?.targetInstanceId!==target);
 }
