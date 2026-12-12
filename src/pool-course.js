@@ -2,6 +2,7 @@
  * half-cell bias of the historical 2 x 4 admission slot's anchor. No course
  * or renderer clocks: only the native action's credited water minutes. */
 import {poolCellBounds,poolCellIndex,POOL_GRID_WIDTH as W} from './pool-topology.js';
+import {stationary,slotFootprint} from './pool-activities.js';
 const terrain=new WeakMap();
 const R=.48,rad=Math.PI/180,metresPerMinute=.52;
 const clamp=t=>Math.max(0,Math.min(1,t));
@@ -53,13 +54,14 @@ export function corridor(course){
    if(touches(a,b,x,z))cells.push(z*W+x);
  return cells;
 }
-export function chooseRun(pool,from,previous,since,blocked=new Set()){
+export function chooseRun(pool,from,previous,since,blocked=new Set(),minimum=0){
  const {nodes}=mapFor(pool),p=point(from);
  const inYaw=previous==null?null:angle(point(previous),p);
  const options=[];
  for(const to of nodes){
   if(to===from||around(to).some(c=>blocked.has(c)))continue;
   const q=point(to),length=d(p,q)/2;
+  if(length<minimum)continue;
   const turn=inYaw===null?0:Math.abs(diff(inYaw,angle(p,q)));
   // A meaningful change of goal beats a near-identical return chord.
   // On one-dimensional water the far endpoint still wins every turn.
@@ -100,6 +102,7 @@ export function startCourse(a){
 }
 export function claimedWater(a){
  if(a?.id!=='swim')return [];
+ if(a.stage==='swimming'&&stationary(a))return slotFootprint(a.slotCells,a.poolMode);
  if(a.stage==='swimming'&&a.course)return corridor(a.course);
  if(['approaching','waiting','entering'].includes(a.stage))return a.entryWetPath||a.slotCells;
  if(a.stage==='exiting'||a.stage==='recovering'){
@@ -125,6 +128,10 @@ export function validCourse(pool,a){
  const f=courseAt(a);
  if(c.previous===null?a.laneIndex!==Number(c.from!==c.to):
     a.laneIndex<2||c.since+1e-8<(d(vertex(c.previous),vertex(c.from))+.5*(a.laneIndex-2))/metresPerMinute)return false;
+ if(stationary(a))return c.from===c.to&&c.previous===null&&a.laneIndex===0&&
+   (a.stage==='swimming'?a.waterCell===a.slotAnchor&&a.wetProgress===0&&a.elapsed===0&&a.exitWetPath==null&&a.wetPathIndex===a.entryWetPath.length-1:
+   (a.stage==='recovering'||a.slotAnchor===(a.exitWetPath?.[0]??a.waterCell)));
+ if(a.poolMode==='train'&&c.from!==c.to&&f.length<3)return false;
  if(c.from===c.to&&(c.previous!==null||a.waterElapsed!==0))return false;
  if(a.waterElapsed-c.since>f.duration+1e-7)return false;
  if(a.stage==='swimming')return wetCell(f)===a.waterCell&&Math.abs(f.t-a.wetProgress)<1e-7&&
@@ -145,13 +152,13 @@ export function advanceCourse(pool,a,delta,others){
    continue;
   }
   const peers=others.filter(o=>o?.id==='swim'&&o.poolId===a.poolId);
-  const blocked=new Set(peers.flatMap(o=>[...o.slotCells,...claimedWater(o)]));
+  const blocked=new Set(peers.flatMap(o=>[...slotFootprint(o.slotCells,o.poolMode),...claimedWater(o)]));
   // In a near-full small basin keep the last free lane and access open.
   // A single swimmer still uses the entire reachable pool.
-  if(peers.length&&pool.cells.length<=32&&around(c.to).every(k=>a.slotCells.includes(k))){
+  if(a.poolMode!=='train'&&peers.length&&pool.cells.length<=32&&around(c.to).every(k=>a.slotCells.includes(k))){
    for(const cell of pool.cells)if(!a.slotCells.includes(cell))blocked.add(cell);
   }
-  const next=chooseRun(pool,c.to,c.to===c.from?null:c.from,now,blocked);
+  const next=chooseRun(pool,c.to,c.to===c.from?null:c.from,now,blocked,a.poolMode==='train'?3:0);
   // A new entrant can reserve a future lane under a committed destination.
   // Leave our own current square, but never enter another swimmer's lease.
   if(!next)return now-a.waterElapsed;

@@ -27,7 +27,7 @@ import {residentAtHome} from './city/spatial-context.js';
 import {createConversation,restoreConversation,conversationOutcome,CONVERSATION_TOPICS,dialogueSemanticId,conversationSemanticTurns,conversationHasSports,conversationCreditOutcome,conversationIsSportsOnly} from './conversation-engine.js';
 import {learnSocialPreference,learnSocialCue,branchDialogueReply,sharedDialogueReply,briefDialogueReply} from './social-graph.js';
 import {CONVERSATION_DISCOVERY_TAGS} from './social-compatibility.js';
-import {requestPoolExit} from './pool-swim-runtime.js';
+import {canBeginPoolSwim,requestPoolExit} from './pool-swim-runtime.js';
 import {inventoryFor,projectGiftTransfer,evaluateGift,evaluateLeisure,GIFT_CATALOG,LEISURE_CATALOG,GIFT_DURATION} from './gifts-leisure.js';
 import {voluntaryMoodEfficiency} from './mood-action-policy.js';
 import {resolveActionFurniture} from './furniture-catalog.js';
@@ -239,7 +239,7 @@ export function partnerWaitReason(root,id,task,host=null){
     if(paired(task)&&!resolveActionFurniture(root.world,stationAction(task),task.targetInstanceId))return null;
   }
   if(!peer||peer===id||!available(root,id)||!available(root,peer)||!actor(root,id)||!actor(root,peer)||
-    !classic&&!validCommand(task)||!actionAllowed(root,id,peer,task.actionId)||
+    !classic&&task.type!=='pool'&&!validCommand(task)||!actionAllowed(root,id,peer,task.actionId)||
     task.sportsMatchId&&sportsWatchOpportunity(root)?.matchId!==task.sportsMatchId||
     !classic&&task.type==='shared'&&!sharedAvailable(root,id,peer,sharedIntent(task))||
     task.type==='conversation'&&task.topicId==='sports'&&!sportsConversationReady(root,id,peer))return null;
@@ -287,7 +287,7 @@ const canBegin=(root,id,command)=>{
 export function earlierReadyInvitation(root,target,seq){
   return queueHeads(root.actionQueues).some(({residentId,command})=>
     command.seq<seq&&command.targetId===target&&pairInvitation(command)&&
-    canBegin(root,residentId,command));
+    (command.type==='pool'?canBeginPoolSwim(root,residentId,command):canBegin(root,residentId,command)));
 }
 function stationFree(root,a,b,target){
  return Object.entries(allActors(root)).every(([id,p])=>id===a||id===b||p.action?.targetInstanceId!==target);
@@ -698,6 +698,19 @@ export function tickAddressedSocial(root,minutes){
     if(response?.accepted)outcome={type:s.actionId,accepted:true,reaction:response};
   }
   return settleAddressedSocial(root,s,outcome);
+}
+// Aquatic leisure owns its two linked swim actions. Never clear or settle
+// a third party's land session when posting this one graph receipt.
+export const waterHost={settleWaterLeisure,removeQueuedAction};
+function settleWaterLeisure(root,owner,partner,runId){
+ const before=biographyPairBefore(root,owner,partner);
+ const receipt=applySocialEvent(root.socialGraph,{actorId:owner,targetId:partner,
+  type:'leisure.accepted',at:root.minutes,token:'pool:'+runId});
+ if(!receipt)return false;
+ recordBiographySocial(root,receipt,before);
+ recordSocialTaskOutcome(root,receipt);
+ creditCompletedSocialNeed(allActors(root),receipt);
+ return true;
 }
 function settleAddressedSocial(root,s,outcome,dialogueTurns=null){
   const a=actor(root,s.initiator),b=actor(root,s.partner);

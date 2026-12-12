@@ -2273,6 +2273,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Exact pool GLBs, all sides, original swim and editor contracts
         run: node --test tests/of-integration-e.test.js tests/lot-d1b.test.js tests/lot-d1c.test.js tests/lot-d2a.test.js tests/lot-d2b.test.js tests/lot-d2c.test.js tests/lot-d2d.test.js tests/lot-d3a.test.js tests/lot-d3b-stress.test.js
       - name: Actual Chromium and WebKit native and legacy pool fixtures
@@ -2283,10 +2286,14 @@ jobs:
           mkdir -p vendor artifacts/lot-d2c
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
+          python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
+          PYTHONPATH="$RUNNER_TEMP/cas-pillow" python3 scripts/stage-cas-runtime.py a5-preview
+          test -s a5-preview/world-g2-runtime-phase.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/of-e-http.log 2>&1 &
           sleep 3
           node tests/of-e-browser-smoke.mjs
           node tests/lot-d2c-browser-smoke.mjs
+          node tests/pool-activities-browser.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

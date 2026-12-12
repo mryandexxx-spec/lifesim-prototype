@@ -467,3 +467,17 @@ test('the remaining exit route may not appropriate another active corridor on co
   assert.ok(!loaded.action||!loaded.otherSim.action);
  }
 });
+
+test('the live water menu addresses each peer and forwards typed commands to the existing plan',()=>{
+ const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ const block=source.slice(source.indexOf('const openPoolActionMenu='),source.indexOf('const openGroundWalkMenu='));
+ const r=home({width:10,height:6});let menu;
+ const scope={game:r,activeHudResident:()=> 'alex',getActor:actor,poolActionStatus,poolActivityLabel,
+  POOL_ACTIVITIES,poolHouseholdActors:()=>[['alex',r],['mira',r.otherSim]],residentDisplayName:()=> 'Мира',
+  offerWorldAction:(...args)=>{menu=args.at(-1)}};
+ runInNewContext(block+";openPoolActionMenu({},'pool-1')",scope);
+ assert.deepEqual(copied(menu.choices.map(c=>c.command.actionId)),['train','float','rest','chat']);
+ assert.equal(menu.choices.at(-1).command.targetId,'mira');
+ assert.ok(menu.choices.every(c=>c.available&&c.label.includes('мин')));
+});
+import {POOL_ACTIVITIES} from '../src/pool-activities.js';

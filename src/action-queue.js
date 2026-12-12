@@ -39,7 +39,7 @@ const count=n=>Number.isSafeInteger(n)&&n>=1&&n<=1000000000;
 const known=(o,k)=>typeof k==='string'&&Object.hasOwn(o,k);
 const pair=(id,targetId)=>validPersonId(id)&&validPersonId(targetId)&&id!==targetId;
 export const PARTNER_WAIT_MINUTES=10;
-export const pairInvitation=task=>['social','conversation','branch','shared'].includes(task?.type);
+export const pairInvitation=task=>task?.type==='pool'&&task.actionId==='chat'||['social','conversation','branch','shared'].includes(task?.type);
 function restoredWait(id,task,wait){
   if(!pairInvitation(task)||!record(wait)||Object.keys(wait).length!==4||
     wait.owner!==id||wait.seq!==task.seq||!Number.isFinite(wait.left)||
@@ -85,11 +85,14 @@ export function sanitizeQueueCommand(id,raw,persons){
     ['water','admire','inspect','harvest','replant','talk'].includes(raw.actionId)
     ?{type:'garden',instanceId:raw.instanceId,actionId:raw.actionId}:null;
   if(type==='pool'){
-    if(!validPoolId(raw.poolId)||!['swim','jump'].includes(raw.actionId)||
+    if(!validPoolId(raw.poolId)||!['swim','jump','train','float','rest','chat'].includes(raw.actionId)||
+      (raw.actionId==='chat'?(!pair(id,raw.targetId)||!persons.includes(raw.targetId)):raw.targetId!==undefined)||
+      (raw.fixtureId!==undefined&&!['swim','jump'].includes(raw.actionId))||
       (raw.fixtureId!==undefined&&!validPoolFixtureId(raw.fixtureId))||
       (raw.actionId==='jump'&&!raw.fixtureId))return null;
     return {type:'pool',poolId:raw.poolId,actionId:raw.actionId,
       ...(raw.fixtureId?{fixtureId:raw.fixtureId}:{}),
+      ...(raw.actionId==='chat'?{targetId:raw.targetId}:{}),
       ...(Number.isFinite(raw.queuedAt)&&raw.queuedAt>=0&&raw.queuedAt<=10000000
         ?{queuedAt:raw.queuedAt}:{})};
   }

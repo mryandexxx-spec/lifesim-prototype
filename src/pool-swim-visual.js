@@ -1,3 +1,4 @@
+import {holdYaw,stationary} from './pool-activities.js';
 import {courseAt,vertex,entryDirection} from './pool-course.js';
 /** LOT-D2c: read-only water-pose projection of D2b's canonical saved action.
  * No separate swimmer clock, world motion, physics, or save fields.
@@ -37,8 +38,20 @@ function waterPose(stage,p,yaw,pitch,stroke,mode,depth=1){
     y:mix(LAND_LEVEL,POOL_WATER_LEVEL-1.42*Math.cos(radians)-.02,depth),
     yaw,pitch,stroke,immersed:depth>.015,mode,center:{x:p.x,z:p.z}};
 }
-function runPose(a){
+function runPose(a,pool){
   const frame=courseAt(a);
+  if(stationary(a)){
+    const blend=ease(clamp(a.waterElapsed/1.6));
+    const yaw=blendYaw(frame.yaw,holdYaw(pool,a),blend);
+    const pitch=mix(frame.pitch,a.poolMode==='float'?-83:1,blend);
+    const phase=a.waterElapsed+(a.waterPair&&a.runId!==a.waterPair.session?Math.PI:0);
+    const pose=waterPose('swimming',frame,yaw,pitch,phase,a.poolMode);
+    pose.y+=blend*((a.poolMode==='float'?.115:0)+.012*Math.sin(phase*1.6));
+    pose.blend=blend;
+    return pose;
+  }
+  if(a.poolMode==='train')return waterPose('swimming',frame,frame.yaw,frame.pitch,a.waterElapsed*1.35,
+    a.waitElapsed>0?'hold':frame.phase);
   return waterPose('swimming',frame,frame.yaw,frame.pitch,a.waterElapsed,
     a.waitElapsed>0?'hold':frame.phase);
 }
@@ -95,7 +108,7 @@ export function poolSwimVisualFrame(world,action){
     return waterPose('entering',wetRoute,yaw,pitch+(70-pitch)*bend,(action.elapsed||0)*2,'transit');
   }
   if(action.stage==='swimming'){
-    if(action.course)return runPose(action);
+    if(action.course)return runPose(action,pool);
     const lane=poolLaneCircuit(action.slotCells);
     const index=lane?.indexOf(action.waterCell)??-1;
     if(index<0)return null;
@@ -115,7 +128,7 @@ export function poolSwimVisualFrame(world,action){
   if(action.course||action.entryCut!=null){
     const dry=action.exitDryApproach;
     let from;
-    if(action.course)from=runPose(action);
+    if(action.course)from=runPose(action,pool);
     else{
       const steps=Math.max(0,(action.entryCut-duration)/.6),index=Math.floor(steps+1e-9);
       from=poolSwimVisualFrame(world,{...action,stage:'entering',elapsed:action.entryCut,

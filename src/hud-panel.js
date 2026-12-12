@@ -101,6 +101,8 @@ export function mountNeedPictures(doc){
 export function r91ActionIcon(label=''){
  const s=String(label).toLowerCase();
  for(const [re,id,short] of [
+  [/тренир/,'fun','Спорт'],[/лежать на воде|лежит на воде/,'fun','На спине'],
+  [/отдых.*в воде/,'fun','Отдых'],[/общ.*бассейн/,'social','Беседа'],[/плава|плыв/,'fun','Заплыв'],
   [/сон|спит|спать|кроват/,'sleep','Сон'],[/готов|плита/,'food','Готовка'],[/поесть|еда|перекус|обед|ужин|завтрак/,'eat','Еда'],
   [/чита|книг/,'book','Чтение'],[/рис|картин|мольберт/,'easel','Рис.'],
   [/сад|полив|растен/,'leaf','Сад'],
@@ -178,6 +180,12 @@ export function mountR91Hud({document:doc,element:$,mayInteract,onActiveTap,read
   const v=r91ActionIcon(heading),key=v.id+'|'+v.short+'|'+heading;
   if(currentKey!==key){
     currentKey=key;current.innerHTML=glyphMarkup(v);current.title=heading;
+    const aquatic=heading.match(/(?:Тренируется|Лежит на воде|Отдыхает в воде|Общается в бассейне|Плавает) · (\d{1,3}%)/);
+    if(aquatic){
+      const amount=doc.createElement('b');
+      amount.textContent=aquatic[1];
+      current.querySelector('svg')?.replaceWith(amount);
+    }
     if(heading.startsWith('Ждёт · ')){
       const text=current.querySelector('span');
       text.textContent=heading.replace(' · ',' ');

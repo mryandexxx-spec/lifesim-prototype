@@ -94,6 +94,21 @@ export function createOutdoorMotion({pc,model,avatar}){
         const sign=i===0?1:-1,p=frame.stroke*2.9+i*Math.PI;
         const reach=Math.cos(p),pull=Math.sin(p);
         const [arm,elbow,hand,thigh,knee,foot]=joints[i];
+        if(['rest','float','chat'].includes(frame.mode)){
+          const t=frame.stroke,sweep=Math.sin(1.7*t+i*.5),drift=Math.cos(1.1*t);
+          const float=frame.mode==='float',chat=frame.mode==='chat';
+          const talk=chat&&i===1?Math.max(0,Math.sin(t))**2:0;
+          const weight=frame.blend??1;
+          // Easy sculling at the rim, relaxed outboard palms on the back,
+          // and alternating one-handed conversation beats.
+          aim(arm,elbow,sign*(.1+weight*(float?.37:.12)), -1,
+            .1+weight*(float?-.12:.12+.08*sweep+.54*talk));
+          aim(elbow,hand,sign*(float?.17:-.23),-.85+weight*(float?0:.78+.7*talk),
+            .28+weight*(float?-.30+.06*drift:.38+.07*sweep));
+          aim(thigh,knee,sign*.08,-1,.1+weight*(float?-.06:.13+.08*drift));
+          aim(knee,foot,0,-1,-.15+weight*(float?.11:-.12+.05*sweep));
+          continue;
+        }
         if(frame.mode&&!frame.jump){
           // Blend the catch into a narrow scull before rising. Keep the
           // wrists close to the shoulders at the end of a run and on turns.
