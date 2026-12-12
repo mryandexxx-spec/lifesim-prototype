@@ -1069,7 +1069,8 @@ jobs:
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
-    timeout-minutes: 15
+    # Both mobile viewport lifecycles run in one software WebGL process.
+    timeout-minutes: ${{ github.head_ref == 'fix/post-b3-07-hud-polish' && 25 || 15 }}
     strategy:
       fail-fast: false
       matrix:
