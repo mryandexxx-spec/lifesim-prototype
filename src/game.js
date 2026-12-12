@@ -91,7 +91,7 @@ import {createPoolVisual,poolFixtureVisualPose} from './pool-visual.js';
 import {outdoorBench,outdoorBenchApproach,outdoorBenchPose,outdoorBenchSurface,
   outdoorBenchAvailable,outdoorLightFactor,OUTDOOR_LIGHT_LIMIT} from './outdoor-interactions.js';
 import {GRILL_RECIPES,grillRecipe,grillApproach,grillAvailable,
-  canGrillRecipe,chooseOutdoorDining} from './grill-r1.js';
+  canGrillRecipe,chooseOutdoorDining,outdoorGrill} from './grill-r1.js';
 import {isGardenItem,gardenView,gardenApproach,gardenActionAllowed,
   gardenRequestStillValid} from './gardening.js';
 import {playerMayClaimGarden} from './garden-autonomy.js';
@@ -123,7 +123,7 @@ import {HOBBY_ACTIVITIES,HOBBY_SKILLS,HOBBY_CONTENT,READING_ACTIVITY_ID,READING_
 import {skillProfileRows} from './skill-presentation.js';
 import {musicMovementFrame} from './music-movement.js';
 import {createA5CarePresentation} from './a5-care-presentation.mjs';
-import {kitchenMotionFrame,attachCopperPot,syncCopperPot,hasFittedCookware,nativeStandingKitchenPrefab} from './a5-kitchen-motion.mjs';
+import {mealArms,cookedTransfer,kitchenMotionFrame,attachCopperPot,syncCopperPot,hasFittedCookware,nativeStandingKitchenPrefab} from './a5-kitchen-motion.mjs';
 import {washProfileForSku,settledWashDisplayPose} from './wash-workspace.mjs';
 import {hasFittedPrep,attachPrepBoard,syncPrepBoard,PREP_BOARD,prepBoardReceipt} from './prep-board-visual.mjs';
 import {attachPrepBowl,syncPrepBowl,prepBowlReceipt} from './prep-bowl-visual.mjs';
@@ -5652,6 +5652,9 @@ async function boot() {
   const animationStates={alex:createAnimationState(),mira:createAnimationState()};
   const initialLegacySofaState=id=>{
     const restored=restoredTvSeat(game.world,getActor(game,id)?.action)||restoredSharedTvSeat(game,id);
+    const a=getActor(game,id)?.action;
+    if(a?.id==='dining'&&a.diningStage==='eating'&&a.phase==='using'&&a.portionTaken)
+      return {progress:Math.min(1,a.elapsed/3)};
     return restored?{progress:restored.progress}:createSofaTransition();
   };
   const sofaStates={alex:initialLegacySofaState('alex'),mira:initialLegacySofaState('mira')};
@@ -5727,6 +5730,20 @@ async function boot() {
     return diningDishes[id];
   }
   // Shared world-space carry presentation works with both character skins.
+  const presentedDishes=new Map(),carryArms=new Map();
+  function plateHeight(id,y){
+    const table=game.world.furniture.instances.find(i=>i.instanceId===id);
+    const node=table&&decorNodes.get(id);
+    return (node&&meshyFurniture.hasModel(node)?ofInteriorDiningPlateY(table.itemDefinitionId):null)??y;
+  }
+  function bindDish(id,s){
+    if(s?.kind==='meal'){
+      const {frame}=s;
+      frame.plate.y=plateHeight(frame.targetId,frame.plate.y);
+      frame.present=position=>presentedDishes.set(id,{target:frame.targetId,seat:frame.seatId,position});
+    }
+    return s;
+  }
   const cookedCarry=Object.fromEntries(HOUSEHOLD_IDS.map(id=>{
     const tray=cylinder('F4G.2 tray '+id,0,0,0,.37,.045,.30,M.white);
     const food=ball('F4G.2 food '+id,0,0,0,.24,.09,.22,M.yellow);
@@ -5747,15 +5764,20 @@ async function boot() {
   function recordCasTravel(seconds){
     for(const [id,travel] of casDryTravel)travel.record(residentScenePose(game,id),casLandWalking(id,getActor(game,id)),seconds);
   }
-  function syncCasCarry(id,anchor){
+  function casPropsFor(id){
     let prop=casCarryProps.get(id);
-    if(!prop&&!anchor)return;
     if(!prop){
       prop={book:box('CAS carried book '+id,0,0,0,.27,.055,.20,M.blue),
         tray:cylinder('CAS carried plate '+id,0,0,0,.37,.025,.32,M.white),
         food:ball('CAS carried food '+id,0,0,0,.23,.075,.18,M.yellow)};
+      prop.book.enabled=prop.tray.enabled=prop.food.enabled=false;
       casCarryProps.set(id,prop);
     }
+    return prop;
+  }
+  function syncCasCarry(id,anchor){
+    if(!anchor&&!casCarryProps.has(id))return;
+    const prop=casPropsFor(id);
     prop.book.enabled=anchor?.kind==='book';prop.tray.enabled=prop.food.enabled=anchor?.kind==='meal';
     if(!anchor)return;
     const width=Math.max(.18,Math.min(.46,anchor.span+.065));
@@ -5813,6 +5835,7 @@ async function boot() {
     for(const [id,node] of casFigures)if(!present.has(id)){
       a5World?.remove(id);casFrameInputs?.delete(id);casCarePresentation.delete(id);casCareFrames.delete(id);casDryTravel.delete(id);moodFrames.delete(id);node.destroy();casFigures.delete(id);casTags.get(id)?.remove();casTags.delete(id);
       casSleepZzz.get(id)?.remove();casSleepZzz.delete(id);casHeldScenePose.delete(id);
+      carryArms.delete(id);
       const props=casCarryProps.get(id);if(props)for(const part of Object.values(props))part.destroy();casCarryProps.delete(id);
     }
     ids.forEach((id,index)=>{
@@ -5837,6 +5860,7 @@ async function boot() {
       }
       const actor=getActor(game,id);
       let motion=a5WorldMotion(game,id,actor);
+      bindDish(id,motion?.special);
       const sharedStand=sharedTvStandingPose(game,id);
       if(sharedStand)motion={clip:A5_MOTION_CLIPS.idle,yaw:sharedStand.yaw};
       if(motion&&storageGraspProfile(id,actor?.action))motion={...motion,clip:A5_MOTION_CLIPS.idle,storageContact:true};
@@ -5883,7 +5907,8 @@ async function boot() {
       if(tag.hidden!==hidden)tag.hidden=hidden;
       if(a5World){
         a5World.update(id,node,rendered,getActor(game,id),residentCasAppearance(game,id),paused,dt,casSeatContact(action),motion,travel);
-        syncCasCarry(id,node.enabled?a5World.carryAnchor(id):null);
+        const transfer=cookedTransfer(actor?.action);
+        syncCasCarry(id,node.enabled&&!transfer?a5World.carryAnchor(id):null);
         if(casFrameInputs){
           const actual=node.getPosition();
           casFrameInputs.set(id,{sequence:++casFrameSequence,dt,paused,minutes:game.minutes,travel,position:dryPose?{x:dryPose.x,z:dryPose.z}:null,
@@ -6054,6 +6079,12 @@ async function boot() {
     const actor=sceneActor(id),swim=poolSwimVisualFrame(game.world,actor?.action);
     if(swim)return {...swim,roll:0};
     const kitchen=residentAtHome(game,id)?kitchenMotionFrame(game.world,actor):null;
+    if(kitchen?.kind==='meal'){
+      const visual=diningVisualFor(id,actor.action),progress=sofaStates[id].progress;
+      const pose=visual?purchasedDiningSeatPose(game.world,visual.chairId,sofaTransitionPose(sofaStates[id]),
+        progress,visual.side,visual.maxPull):outdoorBenchPose(game.world,actor.action.diningSeatInstanceId,progress);
+      if(pose)return {...pose,roll:0};
+    }
     if(kitchen?.kind==='cook'&&hasFittedCookware(kitchen.frame?.sku)){
       const pose=furniturePose(game.world,'stove',ACTOR_POSES.cook,actor.action.targetInstanceId);
       if(pose)return {...pose,roll:0};
@@ -11120,6 +11151,8 @@ async function boot() {
   let vegetationTimer=0;
   app.on('update',dt=>{
     if(studioSuspended||graphicsRestartRequired)return;
+    presentedDishes.clear();
+    for(const entry of carryArms.values())entry.solver.release();
     storageReachPreview.beginFrame();
     const trace=bootReadyToSave&&casFigures.size>0&&!document.hidden&&!buildMode&&!furnishMode&&!outdoorMode;
     const perf=trace?{start:performance.now(),cas:0,simulation:0,quilt:0,quanta:0,quiltUpdates:0}:null;
@@ -12222,7 +12255,7 @@ async function boot() {
         contentId:'music.calm',elapsed:game.socialAction.elapsed}:null,
       diningFrame:miraDining?{phase:'using',activityId:'dining.meal',elapsed:miraAction.elapsed}:null,
       storageContact:!!storageGraspProfile('mira',miraAction),
-      kitchenFrame:kitchenMotionFrame(game.world,miraActor),
+      kitchenFrame:bindDish('mira',kitchenMotionFrame(game.world,miraActor)),
       paintingFrame:miraUseId==='paint'?{phase:'using',elapsed:miraAction?.elapsed||0}:null,
       sofaBusy:sofaStates.mira.progress>0,
       sofaWeight:miraSeatPose.sofaWeight,
@@ -12274,7 +12307,7 @@ async function boot() {
         contentId:'music.calm',elapsed:game.socialAction.elapsed}:null,
       diningFrame:alexDining?{phase:'using',activityId:'dining.meal',elapsed:alexAction.elapsed}:null,
       storageContact:!!storageGraspProfile('alex',alexAction),
-      kitchenFrame:kitchenMotionFrame(game.world,alexActor),
+      kitchenFrame:bindDish('alex',kitchenMotionFrame(game.world,alexActor)),
       paintingFrame:useId==='paint'?{phase:'using',elapsed:alexAction?.elapsed||0}:null,
       sofaBusy:sofaStates.alex.progress>0,
       sofaWeight:seatPose.sofaWeight,
@@ -12303,30 +12336,29 @@ async function boot() {
     if(meshyShown&&(useId==='sofa'||alexAction?.id==='hobby'))
       book.enabled=false;
     if(meshyShown&&pairedBooks)book.enabled=false;
-    // F4G.2: visible cooked tray travels from stove to fridge, stage-only.
-    for(const id of HOUSEHOLD_IDS){
-      const action=sceneActor(id)?.action;
-      const carrying=((action?.id==='cook'&&
-        ['toFridgeStore','storing'].includes(action.cookStage))||
-        (action?.id==='grill'&&['toFridgeStore','storing'].includes(action.grillStage)))&&
-        !furnishMode;
-      const drawn=cookedCarry[id];
-      drawn.tray.enabled=Boolean(carrying);drawn.food.enabled=Boolean(carrying);
-      if(carrying){
-        const actor=id==='alex'?display:miraDisplay;
-        const yaw=actor.yaw*Math.PI/180;
-        let x=actor.x-.20*Math.cos(yaw)+.34*Math.sin(yaw);
-        let y=actor.y+1.16,z=actor.z+.20*Math.sin(yaw)+.34*Math.cos(yaw);
-        const store=id==='alex'?alexFridge:miraFridge;
-        if(store?.mode==='store'){
-          const shelf=liveFridgeLayout().shelfTarget;
-          x+=(shelf.x-x)*store.placement;
-          y+=(shelf.y-y)*store.placement;
-          z+=(shelf.z-z)*store.placement;
-        }
-        drawn.tray.setPosition(x,y,z);
-        drawn.food.setPosition(x,y+.075,z);
+    // The final rendered arm chains own one cooked dish, including cold
+    // pause and the transfer onto the actual refrigerator shelf.
+    for(const id of [...HOUSEHOLD_IDS,...casFigures.keys()]){
+      const native=HOUSEHOLD_IDS.includes(id);
+      const actor=native?sceneActor(id):getActor(game,id),action=actor?.action;
+      const transfer=cookedTransfer(action);
+      const valid=transfer&&!furnishMode&&!buildMode&&!outdoorMode&&residentAtHome(game,id)&&
+        (action.id==='cook'?resolveActionFurniture(game.world,'cook',action.targetInstanceId):
+          outdoorGrill(game.world,action.targetInstanceId))&&resolveActionFurniture(game.world,'fridge');
+      if(!native&&!transfer){
+        carryArms.delete(id);
+        continue;
       }
+      const drawn=native?cookedCarry[id]:casPropsFor(id);
+      const rig=valid&&storageRigFor(id);
+      let entry=carryArms.get(id);
+      if(entry?.model!==rig?.model){
+        const solver=rig&&mealArms(pc,rig);
+        entry=solver?{model:rig.model,solver}:null;
+        if(entry)carryArms.set(id,entry);else carryArms.delete(id);
+      }
+      if(!native&&transfer)drawn.tray.setLocalScale(.37,.025,.32);
+      drawn.tray.enabled=drawn.food.enabled=Boolean(rig&&entry?.solver.carry(drawn,transfer,liveFridgeLayout()?.shelfTarget));
     }
     // Plates and their portions track the chosen purchased table and real seat.
     // Cancellation, completion, storage or removal hides them immediately.
@@ -12341,11 +12373,11 @@ async function boot() {
       const dish=diningDish(id);
       dish.plate.enabled=Boolean(pos);dish.food.enabled=Boolean(pos);
       if(pos){
-        const table=game.world.furniture.instances.find(i=>i.instanceId===a.targetInstanceId);
-        const node=table&&decorNodes.get(table.instanceId);
-        const y=(node&&meshyFurniture.hasModel(node)?ofInteriorDiningPlateY(table.itemDefinitionId):null)??pos.y;
-        dish.plate.setPosition(pos.x,y,pos.z);
-        dish.food.setPosition(pos.x,y+.055,pos.z);
+        const held=presentedDishes.get(id);
+        const p=held?.target===a.targetInstanceId&&held.seat===a.diningSeatInstanceId?
+          held.position:{...pos,y:plateHeight(a.targetInstanceId,pos.y)};
+        dish.plate.setPosition(p.x,p.y,p.z);
+        dish.food.setPosition(p.x,p.y+.055,p.z);
         const size=Math.max(.07,1-a.elapsed/ACTIONS.dining.duration);
         dish.food.setLocalScale(.23*size,.075,.18*size);
       }

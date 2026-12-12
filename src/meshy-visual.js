@@ -467,6 +467,7 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
         }
         // The game's timeline, not independent GLB time/root motion, owns
         // the seat. The scrub was applied before the contact/foot pass.
+        if(kitchenFrame?.kind==='meal')state.kitchenRuntime?.restorePaused?.();
         return true;
       }
       if(actionId==='hobby'){
