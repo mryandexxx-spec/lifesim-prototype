@@ -9,9 +9,8 @@ import {MESHY_ROOM_V3_ENTRIES} from './meshy-room-v3-data.js';
  * Source meshes are normalized by Meshy near [-0.5, +0.5]; these MUST be fit
  * to LifeSim's meter-like world dimensions (Alex/Mira ~2.05m display height).
  */
-import {SOFA_LAYOUT,SOFA_POSE} from './pose-config.js';
+import {SOFA_LAYOUT,SOFA_POSE,PURCHASED_SEAT_PROFILES} from './pose-config.js';
 import {BED_LAYOUT} from './bed-layout.js';
-import {PURCHASED_SEAT_PROFILES} from './seat-furniture.js';
 import {FURNITURE_CATALOG,furnitureRenderOrigin} from './furniture-catalog.js';
 
 // The ratios are vertical ray intersections on the shipped triangles, measured
