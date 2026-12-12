@@ -113,6 +113,6 @@ test('LS04 scene integration passes memory reason only after actual native pool 
  const dispatch=source.slice(start,end);
  assert.match(dispatch,/beginGardenAction\(residentId,opportunity\.instanceId,'water',false,true\)/);
  assert.match(dispatch,/if\(started\)\{remember\('garden'\);save\(true\);\}/);
- assert.match(dispatch,/const plan=beginPoolSwim\(game,residentId,opportunity\);\s*if\(!plan\)return false;\s*plan\.action\.automatic=true;/);
+ assert.match(dispatch,/const plan=beginPoolSwim\(game,residentId,opportunity\);\s*if\(!plan\?\.action\)return false;\s*plan\.action\.automatic=true;/);
  assert.match(dispatch,/recordResidentPoolStart\(game,residentId\);\s*remember\(memoryReason\|\|'pool'\);\s*restartAutonomyWait\(residentId\);save\(true\);/);
 });

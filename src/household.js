@@ -49,7 +49,7 @@ import {residentIdsForSimulation,savedAdditionalActor,extraReservesFurniture,
   tickAdditionalResidents,optionalResidentHobbyEligible,occupiedDiningSeats,additionalDiningPlan,tickIndependentSoloHousehold,setIndependentHouseholdControls} from './resident-activity-runtime.js';
 import {reconcileAdditionalSocialGraph,restoreAddressedSocial,
   stepPartnerWaits,dispatchAddressedSocial,startFamilyAddressedSocial,startDiscretionaryAddressedSocial,tickAddressedSocial,additionalSocialEngaged,
-  cancelAddressedSocial} from './resident-social-runtime.js';
+  cancelAddressedSocial,waterHost} from './resident-social-runtime.js';
 import {DEMO_PROFILES,preferenceAffinity} from './trait-catalog.js';
 import {nextCareerShift} from './career-scheduler.js';
 import {pendingWorkIncident} from './career-incidents.js';
@@ -1307,13 +1307,13 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null,ownerToken
     if(wasSwimming&&residentAwayAtWork(root,id))
       interruptPoolSwimForWork(root,id);
     if(!residentAwayAtWork(root,id)){
-      advancePoolSwim(root,id,minutes);
+      const swimResult=advancePoolSwim(root,id,minutes,waterHost);
       // Wet time alone is insufficient: the swimmer must safely exit.
-      if(wasSwimming&&!actor.action&&actor.event==='Завершил плавание'){
+      if(wasSwimming&&!actor.action&&swimResult?.completed&&swimResult.mode==='swim'){
         completePoolSwimMind(actor,root.world);
         recordManualPoolRecall(actor,root.minutes,wasManual);
       }
-      if(actor.action?.id==='swim'||actor.event==='Завершил плавание')
+      if(actor.action?.id==='swim'||swimResult?.completed)
         refreshMind(actor,root.world);
     }
   }

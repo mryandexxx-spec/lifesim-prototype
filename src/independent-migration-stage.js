@@ -1396,12 +1396,15 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
      const actor=activeResidentActor(candidate,id);
      if(!applyPlayerPoolStop(candidate,id,actor?.action))return fail('pool-stop-unqualified');
      const expected=copy(layout),row=expected.people[id].actor,a=row.action;
-     if(['approaching','waiting'].includes(a.stage)){
+     if(a.waterPair&&['approaching','waiting'].includes(a.stage)){
+      a.exitRequested='cancelled';
+     }else if(['approaching','waiting'].includes(a.stage)){
       row.action=null;
       row.event='Плавание отменено до входа';
       row.autonomy.nextAt=Math.max(row.autonomy.nextAt||0,root.minutes+7);
      }else{
       a.exitRequested='cancelled';
+      if(a.stage==='entering')a.entryCut=a.elapsed;
       if(!['exiting','recovering'].includes(a.stage)){
        a.stage='exiting';a.waitElapsed=0;a.exitWetPath=null;a.phase='using';
       }

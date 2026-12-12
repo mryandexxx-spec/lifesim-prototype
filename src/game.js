@@ -83,6 +83,8 @@ import {protectPoolFromWorldEdit} from './pool-cross-editor.js';
 import {canBeginPoolSwim,beginPoolSwim,arrivePoolApproach,
   SWIM_MAX_WAIT_MINUTES} from './pool-swim-runtime.js';
 import {poolSwimVisualFrame} from './pool-swim-visual.js';
+import {POOL_ACTIVITIES} from './pool-activities.js';
+import {poolHouseholdActors} from './pool-navigation.js';
 import {poolActionStatus,poolActivityLabel,poolWishCommand} from './pool-touch-policy.js';
 import {POOL_FIXTURE_PRICES,poolHasExit} from './pool-equipment.js';
 import {previewPoolTiles,previewPoolFixture,previewRotatedPoolFixture,previewPoolHistory,
@@ -936,7 +938,7 @@ function scheduleCommand(command,residentId=activeHudResident()){
   }
   if(command.type==='pool'){
     const available=poolActionStatus(game,residentId,command.poolId,{
-      actionId:command.actionId,fixtureId:command.fixtureId||null
+      actionId:command.actionId,fixtureId:command.fixtureId||null,targetId:command.targetId
     });
     if(residentUnavailableForHome(game,residentId)||!available.available){
       toast(residentUnavailableForHome(game,residentId)
@@ -6711,7 +6713,8 @@ async function boot() {
           started=beginGardenAction(residentId,command.instanceId,command.actionId,true);
         else if(command.type==='pool'){
           const plan=beginPoolSwim(game,residentId,command);
-          if(plan){
+          if(plan?.refused){started=true;toast(getActor(game,residentId).event);}
+          else if(plan){
             paths[residentId]={id:'swim',points:plan.landPath,index:0};
             restartAutonomyWait(residentId);started=true;
           }
@@ -9894,6 +9897,20 @@ async function boot() {
     const command={type:'pool',poolId,actionId,...(fixtureId?{fixtureId}:{})};
     const a=getActor(game,residentId)?.action;
     const swimming=a?.id==='swim'&&a.poolId===poolId;
+    const choices=[];
+    if(swimming)choices.push({actionId:'cancel-swim',
+      label:'Прервать плавание · безопасный выход',available:true});
+    const add=(mode,targetId)=>{
+      const command={type:'pool',poolId,actionId:mode,...(targetId?{targetId}:{})};
+      const state=poolActionStatus(game,residentId,poolId,command);
+      const profile=POOL_ACTIVITIES[mode];
+      choices.push({actionId:targetId?mode+'-'+targetId:mode,command,...state,
+        label:profile.label+(targetId?' · '+residentDisplayName(game,targetId):'')+' · '+profile.minutes+' мин'});
+    };
+    if(kind!=='board'){
+      for(const mode of ['train','float','rest'])add(mode);
+      for(const [id] of poolHouseholdActors(game))if(id!==residentId)add('chat',id);
+    }
     offerWorldAction(point,kind==='board'?'Трамплин бассейна':
       kind==='ladder'?'Лестница бассейна':
       kind==='steps'?'Ступени бассейна':'Бассейн · вода',
@@ -9902,8 +9919,7 @@ async function boot() {
         primaryAvailable:status.available,
         primaryReason:status.reason,
         info:swimming?poolActivityLabel(a):status.info,
-        choices:swimming?[{actionId:'cancel-swim',
-          label:'Прервать плавание · безопасный выход',available:true}]:[]
+        choices
       });
   };
   const openGroundWalkMenu=(point,ground)=>{
@@ -11522,7 +11538,20 @@ async function boot() {
               const candidate={x:resident.position.x+dx/dist*step,
                 z:resident.position.z+dz/dist*step};
               if(!residentSegmentClear(game,residentId,resident.position,candidate,
-                {additionalOnly:true}))break;
+                {additionalOnly:jobId!=='swim'})){
+                if(jobId==='swim'&&game.minutes>=(p.retryAt??0)){
+                  p.blockedSince??=game.minutes;
+                  p.retryAt=game.minutes+2;
+                  const goal=resident.action.dryApproach;
+                  const route=findPath(resident.position,goal,game.world,
+                    (a,b)=>residentSegmentClear(game,residentId,a,b));
+                  if(route){p.points=route;p.index=0;}
+                  else if(game.minutes-p.blockedSince>=SWIM_MAX_WAIT_MINUTES)
+                    resident.action.exitRequested='unreachable-route';
+                }
+                break;
+              }
+              if(jobId==='swim')delete p.blockedSince;
               dryWalk[residentId].recordHop(residentRenderPoint(game,residentId,resident.position),
                 residentRenderPoint(game,residentId,candidate),step/(pace*speed));
               resident.position.x+=dx/dist*step;resident.position.z+=dz/dist*step;
@@ -11780,7 +11809,7 @@ async function boot() {
               }
               if(domain==='pool'){
                 const plan=beginPoolSwim(game,residentId,opportunity);
-                if(!plan)return false;
+                if(!plan?.action)return false;
                 plan.action.automatic=true;
                 paths[residentId]={id:'swim',points:plan.landPath,index:0};
                 recordResidentPoolStart(game,residentId);

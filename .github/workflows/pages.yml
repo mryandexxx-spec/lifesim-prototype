@@ -294,6 +294,7 @@ jobs:
           node --check src/pool-navigation.js
           node --check src/pool-swim-runtime.js
           node --check src/pool-course.js
+          node --check src/pool-activities.js
           node --check src/pool-autonomy.js
           node --check src/pool-cross-editor.js
           node --check src/outdoor-catalog.js
@@ -541,7 +542,7 @@ jobs:
           cp src/pool-equipment.js src/pool-editor.js site/src/
           cp src/pool-cross-editor.js site/src/
           cp src/pool-visual.js site/src/
-          cp src/pool-navigation.js src/pool-course.js src/pool-swim-runtime.js src/pool-autonomy.js site/src/
+          cp src/pool-activities.js src/pool-navigation.js src/pool-course.js src/pool-swim-runtime.js src/pool-autonomy.js site/src/
           cp src/garden-skill.js site/src/
           cp src/gardening.js site/src/
           cp src/outdoor-character-motion.js site/src/

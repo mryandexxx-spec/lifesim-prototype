@@ -141,11 +141,15 @@ export function evaluateGift(root,initiator,item,receiverId=other(initiator)){
 }
 export function evaluateLeisure(root,initiator,id,peerId=other(initiator)){
   if(!actor(root,initiator)||peerId===initiator||!has(LEISURE_CATALOG,id))return null;
+  return leisureResponse(root,initiator,peerId,LEISURE_CATALOG[id].tag);
+}
+export const evaluatePoolLeisure=(root,id,peer)=>leisureResponse(root,id,peer,'socializing');
+function leisureResponse(root,initiator,peerId,tag){
   const peer=actor(root,peerId);
-  if(!peer)return null;
+  if(!peer||peerId===initiator||!actor(root,initiator))return null;
   const reaction=evaluateSocialReaction({
     kind:'leisure',recipient:peer,view:!isIndependentSoloHousehold(root)&&resident(initiator)&&resident(peerId)?getPerspective(root,peerId):getDirectedView(root.socialGraph,peerId,initiator),
-    minutes:root.minutes,tag:LEISURE_CATALOG[id].tag,
+    minutes:root.minutes,tag,
     historyBias:episodeContext(root.socialGraph,peerId,initiator,root.minutes).bias,
     compatibilityBias:socialCompatibility(peer.personality,actor(root,initiator)?.personality).bias
   });

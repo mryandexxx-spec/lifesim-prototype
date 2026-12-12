@@ -2287,6 +2287,7 @@ jobs:
           sleep 3
           node tests/of-e-browser-smoke.mjs
           node tests/lot-d2c-browser-smoke.mjs
+          node tests/pool-activities-browser.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

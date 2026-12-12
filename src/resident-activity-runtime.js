@@ -4,7 +4,7 @@ import {validateSpatialRuntime,dispatchNativeTravel,tickNativeSpatialResident,ou
 import {progressPhoneCalls,phoneCallEngaged} from './phone-calls.js';
 import {gameDayIndex} from './calendar-core.js';
 import {dialogueNeedsDecision} from './dialogue-decision.js';
-import {earlierReadyInvitation,stepPartnerWaits,independentSocialEnabled,independentSocialCommand,independentSocialStateSupported,dispatchAddressedSocial,tickAddressedSocial,enableIndependentAddressedSocial,startFamilyAddressedSocial,startDiscretionaryAddressedSocial,cancelAddressedSocial} from './resident-social-runtime.js';
+import {earlierReadyInvitation,stepPartnerWaits,independentSocialEnabled,independentSocialCommand,independentSocialStateSupported,dispatchAddressedSocial,tickAddressedSocial,enableIndependentAddressedSocial,startFamilyAddressedSocial,startDiscretionaryAddressedSocial,cancelAddressedSocial,waterHost} from './resident-social-runtime.js';
 import {residentMealSequence} from './household.js';
 import {bindIndependentCareerScope,independentCareerScopeMatches} from './career-state.js';
 import {restoreRecruitmentSystem} from './career-recruitment.js';
@@ -280,7 +280,10 @@ export function applyPlayerPoolStop(root,id,expectedAction){
  if(!playerPoolStopAllowed(root,id,expectedAction))return false;
  // An already planned natural exit needs no second path or wait reset.
  // Mark it as player cancellation, retaining the native route and progress.
- if(['exiting','recovering'].includes(expectedAction.stage)){
+ // Keep a linked dry cancellation visible to the other owner until the
+ // next household tick. The stop transaction changes only its own row.
+ if(expectedAction.waterPair&&['approaching','waiting'].includes(expectedAction.stage)||
+    ['exiting','recovering'].includes(expectedAction.stage)){
   expectedAction.exitRequested='cancelled';
   return true;
  }
@@ -1341,7 +1344,7 @@ export function startAdditionalResidentAutonomy(root,id,mealSequence=null,option
       const intent=considerAutonomousPool(root,id);
       if(!intent)return false;
       const result=beginPoolSwim(root,id,intent);
-      if(!result)return false;
+      if(!result?.action)return false;
       result.action.automatic=true;
       if(!recordAutonomousPoolStart(root,id)){requestPoolExit(root,id,'admission-failed');return false;}
       rememberAutonomyReason(root,id,result.action,'pool');return true;
@@ -1419,14 +1422,14 @@ export function tickAdditionalResidents(root,minutes,mealSequence=null,optionalO
         }
       }
       tick(actor,minutes,root.world);
-      advancePoolSwim(root,id,minutes);
+      const swimResult=advancePoolSwim(root,id,minutes,waterHost);
       actor.minutes=root.minutes;
       // Same successful dry-exit boundary as the legacy actors, never credit a cancelled swim.
-      if(!actor.action&&actor.event==='Завершил плавание'){
+      if(!actor.action&&swimResult?.completed&&swimResult.mode==='swim'){
         completePoolSwimMind(actor,root.world);
         recordManualPoolRecall(actor,root.minutes,action.automatic===false);
       }
-      if(actor.action?.id==='swim'||actor.event==='Завершил плавание')refreshMind(actor,root.world);
+      if(actor.action?.id==='swim'||swimResult?.completed)refreshMind(actor,root.world);
       continue;
     }
     if(action?.id==='garden'){
