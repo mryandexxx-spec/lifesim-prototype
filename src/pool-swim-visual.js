@@ -1,3 +1,4 @@
+import {courseAt,vertex,entryDirection} from './pool-course.js';
 /** LOT-D2c: read-only water-pose projection of D2b's canonical saved action.
  * No separate swimmer clock, world motion, physics, or save fields.
  * The visible avatar root is feet-origin; both procedural rigs share that
@@ -27,6 +28,20 @@ function heading(a,b,previous=0){
     return previous;
   return Math.atan2(b.x-a.x,b.z-a.z)*180/Math.PI;
 }
+const blendYaw=(a,b,t)=>a+((b-a+540)%360-180)*t;
+const ease=t=>t*t*(3-2*t);
+function waterPose(stage,p,yaw,pitch,stroke,mode,depth=1){
+  const radians=pitch*Math.PI/180,offset=.9*Math.sin(radians);
+  return {stage,x:p.x-offset*Math.sin(yaw*Math.PI/180),
+    z:p.z-offset*Math.cos(yaw*Math.PI/180),
+    y:mix(LAND_LEVEL,POOL_WATER_LEVEL-1.42*Math.cos(radians)-.02,depth),
+    yaw,pitch,stroke,immersed:depth>.015,mode,center:{x:p.x,z:p.z}};
+}
+function runPose(a){
+  const frame=courseAt(a);
+  return waterPose('swimming',frame,frame.yaw,frame.pitch,a.waterElapsed,
+    a.waitElapsed>0?'hold':frame.phase);
+}
 const output=(stage,xz,yaw,pitch,stroke,waterFraction)=>{
   // Rotation occurs around the shared foot-origin. Pull the ankle root back
   // along the heading by half a body, keeping the chest on its water cell.
@@ -55,28 +70,32 @@ export function poolSwimVisualFrame(world,action){
     // Before the wet route advances, lower and tip the body into the water.
     const t=clamp((action.elapsed||0)/duration);
     const first=point(action.entryWetPath?.[0])||water;
-    const wetRoute=section(action.entryWetPath,idx,progress)||water;
+    const path=action.entryWetPath||[action.waterCell],end=path.length-1;
+    const at=i=>i>=end?vertex(action.slotAnchor)||first:point(path[i]);
+    const wetRoute=toward(at(idx),at(idx+1),progress);
+    const approach=heading(dry,at(0));
+    const pitch=Math.asin(.13/1.07)*180/Math.PI;
     if(action.entryKind==='board'&&t<1){
       const flight=clamp((t-.36)/.43),submerge=clamp((t-.79)/.21);
       const run=clamp(t/.36);
       const boardTop=.478;
       const stand=boardTop*clamp(run*2)-.10*Math.sin(Math.PI*run);
       const arc=(1-flight)*boardTop+2.25*flight*(1-flight);
-      const frame=output('entering',toward(dry,first,.55*run+.45*flight),
-        heading(dry,first),70*submerge,t*4,submerge);
+      const frame=waterPose('entering',toward(dry,at(0),.55*run+.45*flight),
+        approach,(end?70:pitch)*submerge,t*4,'dip',submerge);
       frame.y+=t<.36?stand:arc;
       frame.jump={bend:Math.sin(Math.PI*run),lift:Math.sin(Math.PI*flight)};
       return frame;
     }
-    const xy=t<1?toward(dry,first,t):wetRoute;
-    const direction=heading(dry,first);
-    const bend=clamp((t-.38)/.62);
-    const pitch=70*bend;
-    const frame=output('entering',xy,direction,pitch,(action.elapsed||0)*2,t);
-    // At the shore the original avatar starts at a true dry ground height.
-    return frame;
+    const board=action.entryKind==='board';
+    if(t<1)return waterPose('entering',toward(dry,at(0),t),approach,pitch*t,t*2,'dip',t);
+    const yawAt=i=>i<=0?approach:heading(at(i-1),at(i),entryDirection(action));
+    const yaw=blendYaw(yawAt(idx),yawAt(idx+1),ease(progress));
+    const bend=board&&end?1-ease(clamp(idx+progress)):0;
+    return waterPose('entering',wetRoute,yaw,pitch+(70-pitch)*bend,(action.elapsed||0)*2,'transit');
   }
   if(action.stage==='swimming'){
+    if(action.course)return runPose(action);
     const lane=poolLaneCircuit(action.slotCells);
     const index=lane?.indexOf(action.waterCell)??-1;
     if(index<0)return null;
@@ -93,6 +112,29 @@ export function poolSwimVisualFrame(world,action){
       Number.isFinite(action.waterElapsed)?action.waterElapsed:0,1);
   }
   const exitPath=Array.isArray(action.exitWetPath)?action.exitWetPath:null;
+  if(action.course||action.entryCut!=null){
+    const dry=action.exitDryApproach;
+    let from;
+    if(action.course)from=runPose(action);
+    else{
+      const steps=Math.max(0,(action.entryCut-duration)/.6),index=Math.floor(steps+1e-9);
+      from=poolSwimVisualFrame(world,{...action,stage:'entering',elapsed:action.entryCut,
+        wetPathIndex:index,wetProgress:steps-index,waterCell:action.entryWetPath[index]});
+      if(!from)return null;
+      if(action.entryCut<duration)return {...from,stage:action.stage};
+    }
+    if(!exitPath?.length||!valid(dry))return {...from,stage:action.stage,mode:'hold'};
+    const last=exitPath.length-1;
+    const at=i=>i<=0?from.center:i>last?dry:point(exitPath[i]);
+    const yawAt=i=>i<=0?from.yaw:heading(at(i-1),at(i),from.yaw);
+    const climbing=idx>=last;
+    const t=climbing?clamp(action.elapsed/2):progress;
+    const yaw=blendYaw(yawAt(idx),yawAt(idx+1),ease(t));
+    const lean=idx===0?from.pitch*(1-ease(t)):0;
+    const p=toward(at(idx),at(idx+1),t);
+    return waterPose(action.stage,p,yaw,lean,action.waterElapsed+idx+t,
+      climbing?'climb':'transit',climbing?1-t:1);
+  }
   const wetPos=exitPath?section(exitPath,idx,progress)||water:water;
   const toDry=valid(action.exitDryApproach)?action.exitDryApproach:null;
   const previous=exitPath?.length>1?point(exitPath[Math.max(0,idx-1)]):null;

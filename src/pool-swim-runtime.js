@@ -1,3 +1,4 @@
+import {startCourse,advanceCourse,validCourse,claimedWater} from './pool-course.js';
 /** LOT-D2b: one deterministic, headless swim action on the existing household clock.
  * Dry travel is the existing game's land A*. Wet travel uses D2a four-neighbour paths.
  * All exclusive resources are derived from the two canonical resident actions.
@@ -39,11 +40,25 @@ function poolLandingClear(root,id,point){
     Math.hypot(actor.position.x-point.x,actor.position.z-point.z)>=gap);
 }
 const pool=(root,id)=>root?.world?.outdoors?.pools?.find(p=>p.poolId===id);
+// Validate both endpoints before deriving any cell ranges from peer data.
+// Old in-flight circuits keep their original, eight-cell exclusion area.
+function separatedRuns(root,id,p,a){
+  // A planned walk into or out of the water owns its remaining route
+  // even when the actor is no longer in the swimming phase.
+  const lease=new Set(claimedWater(a));
+  for(const other of peers(root,id)){
+    if(!active(other)||other.poolId!==a.poolId||
+      !(a.course||other.course||a.entryCut!=null||other.entryCut!=null))continue;
+    if(!validSwimShape(other)||other.course&&!validCourse(p,other))continue;
+    if(claimedWater(other).some(k=>lease.has(k)))return false;
+  }
+  return true;
+}
 const fixtures=root=>root?.world?.outdoors?.poolFixtures||[];
 const inPool=(root,a)=>Boolean(pool(root,a.poolId)?.cells?.includes(a.waterCell));
 const otherFixture=(root,id,fixtureId)=>{
   return peers(root,id).some(a=>active(a)&&a.fixtureId===fixtureId&&
-    (a.stage==='entering'||(a.stage==='exiting'&&Array.isArray(a.exitWetPath))));
+    (a.stage==='entering'||(a.stage==='exiting'&&(Array.isArray(a.exitWetPath)||a.entryCut!=null))));
 };
 // A springboard is a legal *entry*, never an exit. The D2a planner
 // deliberately excludes boards from ordinary access points, so keep the
@@ -65,11 +80,11 @@ const cleanup=(root,id,message,point=null)=>{
   actor.autonomy.nextAt=Math.max(actor.autonomy.nextAt||0,root.minutes+7);
 };
 const occupiedCells=(root,id)=>{
-  return peers(root,id).flatMap(a=>active(a)?a.slotCells||[]:[]);
+  return peers(root,id).flatMap(a=>active(a)?[...a.slotCells,...claimedWater(a)]:[]);
 };
 const otherBusyFixtures=(root,id)=>{
   return peers(root,id).flatMap(a=>active(a)&&(a.stage==='entering'||
-    (a.stage==='exiting'&&Array.isArray(a.exitWetPath)))&&a.fixtureId?[a.fixtureId]:[]);
+    (a.stage==='exiting'&&(Array.isArray(a.exitWetPath)||a.entryCut!=null)))&&a.fixtureId?[a.fixtureId]:[]);
 };
 
 export function canBeginPoolSwim(root,id,request){
@@ -112,6 +127,12 @@ export function arrivePoolApproach(root,id){
   return true;
 }
 const validSwimShape=a=>active(a)&&STAGES.includes(a.stage)&&
+  (!Object.hasOwn(a,'course')||Boolean(a.course&&typeof a.course==='object'&&
+    !Array.isArray(a.course)&&['swimming','exiting','recovering'].includes(a.stage)))&&
+  (!Object.hasOwn(a,'entryCut')||!a.course&&a.waterElapsed===0&&
+    ['exiting','recovering'].includes(a.stage)&&Number.isFinite(a.entryCut)&&a.entryCut>=0&&
+    a.entryCut<=poolEntryMinutes(a.entryKind)+.6*(a.entryWetPath?.length-1)+1e-8)&&
+  (a.exitWetPath==null||Array.isArray(a.exitWetPath)&&a.exitWetPath.length<=512&&a.exitWetPath.every(validCell))&&
   validPoolId(a.poolId)&&typeof a.fixtureId==='string'&&
   typeof a.slotId==='string'&&a.slotId.length<=64&&
   Array.isArray(a.slotCells)&&a.slotCells.length===8&&
@@ -134,6 +155,7 @@ const validSwimShape=a=>active(a)&&STAGES.includes(a.stage)&&
 export function sanitizeSwimAction(raw){
   if(!validSwimShape(raw)||(raw.automatic!==true&&raw.automatic!==false))return null;
   const a={...raw,automatic:raw.automatic===true,
+    ...(raw.course?{course:{...raw.course}}:{}),
     phase:raw.stage==='approaching'?'walking':'using',
     slotCells:[...raw.slotCells],entryWetPath:[...raw.entryWetPath],
     dryApproach:{...raw.dryApproach}};
@@ -149,7 +171,8 @@ export function validateRestoredPoolSwim(root,id){
   if(!active(a))return true;
   const p=pool(root,a.poolId);
   const others=peers(root,id);
-  const valid=validSwimShape(a)&&p&&a.slotCells.every(c=>p.cells.includes(c))&&
+  const valid=validSwimShape(a)&&p&&
+    (!a.course||validCourse(p,a))&&separatedRuns(root,id,p,a)&&a.slotCells.every(c=>p.cells.includes(c))&&
     p.cells.includes(a.waterCell)&&
     a.entryWetPath.every(c=>p.cells.includes(c))&&
     !a.slotCells.some(c=>others.some(other=>active(other)&&other.slotCells?.includes(c)))&&
@@ -160,6 +183,8 @@ export function validateRestoredPoolSwim(root,id){
     cleanup(root,id,'Плавание остановлено после загрузки: безопасное восстановление');
     return false;
   }
+  // Keep the exact, checked transit fraction. Only replan broken historical paths.
+  if(['exiting','recovering'].includes(a.stage)&&validateCheckpointPoolSwim(root,id))return true;
   // Saved exit routes are transient. Recompute against the RESTORED world,
   // rather than trusting unvalidated persisted waypoints or equipment tokens.
   if(a.stage==='exiting'){
@@ -197,7 +222,8 @@ export function requestPoolExit(root,id,reason='cancelled'){
     cleanup(root,id,'Плавание отменено до входа');
   }else{
     a.exitRequested=reason;
-    if(a.stage!=='recovering'){
+    if(a.stage!=='recovering'&&a.stage!=='exiting'){
+      if(a.stage==='entering')a.entryCut=a.elapsed;
       a.stage='exiting';a.waitElapsed=0;a.exitWetPath=null;
     }
     a.phase='using';
@@ -214,7 +240,7 @@ function recover(root,id,reason){
     return;
   }
   const rescue=planPoolRecovery(root.world,a.poolId,a.waterCell,{
-    dryAvailable:point=>poolLandingClear(root,id,point)});
+    blockedCells:occupiedCells(root,id),dryAvailable:point=>poolLandingClear(root,id,point)});
   if(!rescue){
     // A real person on the shore is not a geometry failure. Keep the
     // swimmer in water and retry; never stack two actors on the dry anchor.
@@ -230,8 +256,11 @@ function recover(root,id,reason){
     rescue.kind==='assisted-shore'&&poolAccessPoints(root.world,a.poolId).length>0;
   a.stage='recovering';a.phase='using';a.elapsed=0;
   if(!completedCongestion)a.exitRequested=reason;
-  a.exitWetPath=[...rescue.waterPath];
-  a.wetPathIndex=0;a.wetProgress=0;
+  // Keep the traversed prefix, including the last heading. Only the
+  // untraversed suffix is a lease. A new shore cannot rewind the swimmer.
+  const prefix=rescue.waterPath.length?a.exitWetPath?.slice(0,a.wetPathIndex)??[]:[];
+  a.exitWetPath=[...prefix,...rescue.waterPath];
+  a.wetPathIndex=prefix.length;a.wetProgress=0;
   a.exitDryApproach={...rescue.dryApproach};
   actor.event='Безопасный выход из бассейна';
 }
@@ -308,6 +337,7 @@ export function advancePoolSwim(root,id,minutes){
     actor.needs.bladder<SWIM_EMERGENCY.bladder)
     a.exitRequested='urgent-needs';
   if(a.exitRequested&&!['exiting','recovering'].includes(a.stage)){
+    if(a.stage==='entering')a.entryCut=a.elapsed;
     a.stage='exiting';a.waitElapsed=0;a.exitWetPath=null;
   }
   if(a.stage==='waiting'){
@@ -318,7 +348,7 @@ export function advancePoolSwim(root,id,minutes){
         cleanup(root,id,'Время ожидания лестницы истекло');
       return;
     }
-    a.stage='entering';a.elapsed=0;a.wetPathIndex=0;a.wetProgress=0;
+    a.stage='entering';a.elapsed=0;a.waitElapsed=0;a.wetPathIndex=0;a.wetProgress=0;
     actor.event='Входит в бассейн';
     return;
   }
@@ -331,8 +361,8 @@ export function advancePoolSwim(root,id,minutes){
     const wetMinutes=Math.max(0,a.elapsed-entryDuration)-
       Math.max(0,before-entryDuration);
     if(travelWet(a,a.entryWetPath,wetMinutes).done){
-      a.stage='swimming';a.elapsed=0;a.wetProgress=0;a.laneIndex=0;
-      a.waterCell=a.slotAnchor;
+      a.stage='swimming';a.elapsed=0;a.waitElapsed=0;a.wetProgress=0;a.laneIndex=0;
+      a.waterCell=a.slotAnchor;startCourse(a);
       actor.event='Плавает';
     }
     return;
@@ -343,9 +373,20 @@ export function advancePoolSwim(root,id,minutes){
     if(!poolAccessPoints(root.world,a.poolId).length){
       recover(root,id,'no-safe-exit');return;
     }
-    const delta=Math.min(minutes,Math.max(0,SWIM_MINUTES-a.waterElapsed));
+    let delta=Math.min(minutes,Math.max(0,SWIM_MINUTES-a.waterElapsed));
     if(delta>0){
-      if(!laneTravel(root,a,delta)){recover(root,id,'lane-invalid');return;}
+      if(a.course){
+        if(a.waitElapsed>0&&Math.floor(a.waitElapsed)===Math.floor(a.waitElapsed+minutes)){
+          a.waitElapsed+=minutes;return;
+        }
+        delta=advanceCourse(p,a,delta,peers(root,id));
+        if(!delta){
+          a.waitElapsed+=minutes;
+          if(a.waitElapsed>=SWIM_MAX_WAIT_MINUTES)requestPoolExit(root,id,'water-busy');
+          return;
+        }
+        a.waitElapsed=0;
+      }else if(!laneTravel(root,a,delta)){recover(root,id,'lane-invalid');return;}
       a.waterElapsed+=delta;
       for(const [need,effect] of Object.entries(SWIM_EFFECTS))
         actor.needs[need]=clamp(actor.needs[need]+effect*delta/SWIM_MINUTES);
@@ -357,6 +398,12 @@ export function advancePoolSwim(root,id,minutes){
     return;
   }
   if(a.stage==='exiting'){
+    if(a.entryCut!=null&&a.entryCut<poolEntryMinutes(a.entryKind)){
+      // Finish the supported climb / feet-first landing, never teleport
+      // from the board to the exit when STOP happens during the flight.
+      a.entryCut=Math.min(poolEntryMinutes(a.entryKind),a.entryCut+minutes);
+      return;
+    }
     if(!Array.isArray(a.exitWetPath)){
       const plan=planPoolExit(root.world,a.poolId,a.waterCell,{
         blockedFixtureIds:otherBusyFixtures(root,id),
@@ -380,8 +427,11 @@ export function advancePoolSwim(root,id,minutes){
     // Recheck at the actual wet-to-dry boundary, not only when choosing an
     // exit. A peer can move onto the landing while the swimmer approaches.
     if(!poolLandingClear(root,id,a.exitDryApproach)){
-      a.elapsed=0;a.exitWetPath=null;a.wetPathIndex=0;a.wetProgress=0;
-      waitForPoolExit(root,id,a,minutes,'occupied-landing');
+      // Keep the reached shore and original path through a temporary
+      // blockage. Losing the path would rewind the projection to open water.
+      a.elapsed=Math.max(0,a.elapsed-minutes);
+      if(a.elapsed>0)return;
+      waitForPoolExit(root,id,a,wet.unused,'occupied-landing');
       return;
     }
     a.elapsed+=wet.unused;
@@ -391,9 +441,16 @@ export function advancePoolSwim(root,id,minutes){
     return;
   }
   if(a.stage==='recovering'){
-    if(!travelWet(a,a.exitWetPath,minutes).done)return;
+    const wet=travelWet(a,a.exitWetPath,minutes);
+    if(!wet.done)return;
     if(!poolLandingClear(root,id,a.exitDryApproach)){
-      recover(root,id,'occupied-recovery-landing');return;
+      a.elapsed=Math.max(0,a.elapsed-minutes);
+      if(!a.elapsed)recover(root,id,'occupied-recovery-landing');
+      return;
+    }
+    if(a.exitWetPath.length){
+      a.elapsed+=wet.unused;
+      if(a.elapsed<2)return;
     }
     const completed=!a.exitRequested&&a.waterElapsed>=SWIM_MINUTES-1e-9&&
       a.exitWetPath?.length>0&&poolAccessPoints(root.world,a.poolId).length>0;
@@ -414,7 +471,7 @@ export function validateCheckpointPoolSwim(root,id){
    !a.runId.startsWith(id+':')||!/^\d+:\d+$/.test(a.runId.slice(id.length+1))||
    !(a.exitRequested===null||typeof a.exitRequested==='string'&&a.exitRequested.length<=80))return false;
  const allowed=['id','phase','stage','automatic','elapsed','waterElapsed','waitElapsed','poolId','fixtureId','entryKind','slotId',
-  'slotCells','slotAnchor','dryApproach','waterCell','entryWetPath','wetPathIndex','wetProgress','laneIndex','laneDirection','revision','exitRequested','runId','exitWetPath','exitDryApproach'];
+  'slotCells','slotAnchor','dryApproach','waterCell','entryWetPath','wetPathIndex','wetProgress','laneIndex','laneDirection','revision','exitRequested','runId','exitWetPath','exitDryApproach','course','entryCut'];
  if(Object.keys(a).some(k=>!allowed.includes(k))||Object.keys(a.dryApproach).length!==2)return false;
  const cells=new Set(p.cells),lane=poolLaneCircuit(a.slotCells);
  const adjacent=(x,y)=>Math.abs(x%POOL_GRID_WIDTH-y%POOL_GRID_WIDTH)+Math.abs(Math.floor(x/POOL_GRID_WIDTH)-Math.floor(y/POOL_GRID_WIDTH))===1;
@@ -424,6 +481,13 @@ export function validateCheckpointPoolSwim(root,id){
    !a.slotCells.every(c=>cells.has(c))||!pathValid(a.entryWetPath)||a.entryWetPath.at(-1)!==a.slotAnchor||
    !isWalkable(a.dryApproach.x,a.dryApproach.z,root.world)||
    peers(root,id).some(other=>active(other)&&other.poolId===a.poolId&&other.slotCells.some(c=>a.slotCells.includes(c))))return false;
+ if(Object.hasOwn(a,'course')&&(!['swimming','exiting','recovering'].includes(a.stage)||!validCourse(p,a)))return false;
+ if(!separatedRuns(root,id,p,a))return false;
+ if(a.entryCut!=null){
+  const step=Math.floor(Math.max(0,a.entryCut-poolEntryMinutes(a.entryKind))/.6+1e-9);
+  if((a.stage!=='recovering'||a.exitWetPath?.length)&&a.entryWetPath[step]!== (a.exitWetPath?.[0]??a.waterCell))return false;
+  if(!a.exitRequested||a.entryCut<poolEntryMinutes(a.entryKind)&&a.exitWetPath!=null)return false;
+ }
  if(['approaching','waiting','entering'].includes(a.stage)){
   const entry=poolAccessPoints(root.world,a.poolId,{board:a.entryKind==='board'}).find(x=>x.fixtureId===a.fixtureId&&x.kind===a.entryKind);
   if(!entry||!samePoint(entry.dryApproach,a.dryApproach)||entry.waterCell!==a.entryWetPath[0]||
@@ -432,8 +496,8 @@ export function validateCheckpointPoolSwim(root,id){
   if(!samePoint(actor.position,a.dryApproach)&&Math.hypot(actor.position.x-a.dryApproach.x,actor.position.z-a.dryApproach.z)>.15)return false;
   return a.stage!=='waiting'||a.elapsed===0&&a.wetProgress===0&&a.wetPathIndex===0;
  }
- if(a.stage==='swimming')return lane.includes(a.waterCell)&&
-   (a.waterElapsed===0||lane[a.laneIndex]===a.waterCell)&&a.waterElapsed<SWIM_MINUTES&&
+ if(a.stage==='swimming')return (a.course||lane.includes(a.waterCell)&&
+   (a.waterElapsed===0||lane[a.laneIndex]===a.waterCell))&&a.waterElapsed<SWIM_MINUTES&&
    poolAccessPoints(root.world,a.poolId).length>0;
  if(a.stage==='exiting'&&a.exitWetPath==null)return Boolean(planPoolExit(root.world,a.poolId,a.waterCell)||planPoolRecovery(root.world,a.poolId,a.waterCell));
  const path=a.exitWetPath;
@@ -446,8 +510,11 @@ export function validateCheckpointPoolSwim(root,id){
  }
  // A recovery shore may have been selected around an occupied landing.
  // Verify that exact geometry, not the current occupancy of unrelated peers.
- const recovery=planPoolRecovery(root.world,a.poolId,path[0]??a.waterCell,{
+ // The already walked part can contain a detour around a former
+ // obstruction. Verify every step above and the exact terminal edge here.
+ if(a.elapsed>=2||a.elapsed>0&&a.wetPathIndex!==path.length-1)return false;
+ const recovery=planPoolRecovery(root.world,a.poolId,path.at(-1)??a.waterCell,{
   dryAvailable:point=>samePoint(point,a.exitDryApproach)});
  return Boolean(recovery&&samePoint(recovery.dryApproach,a.exitDryApproach)&&
-   recovery.waterPath.length===path.length&&recovery.waterPath.every((cell,i)=>cell===path[i]));
+   recovery.waterPath.length===(path.length?1:0)&&(!path.length||recovery.waterPath[0]===path.at(-1)));
 }

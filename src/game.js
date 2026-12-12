@@ -2320,7 +2320,7 @@ function renderPlanPeek(){
   const involved=social&&(social.initiator===residentId||social.partner===residentId);
   const phase=involved?social.phase:actor.action?.phase;
   if(active&&phase==='walking')active='Идёт · '+active;
-  else if(active&&phase==='using'&&!involved&&actor.action){
+  else if(active&&phase==='using'&&!involved&&actor.action&&actor.action.id!=='swim'){
     const duration=getActivityDefinition(HOBBY_ACTIVITIES,actor.action.activityId)?.timeBudget.targetMinutes??actionDuration(actor.action);
     if(Number.isFinite(duration)&&duration>0)
       active+=' · '+Math.min(100,Math.round(100*(actor.action.elapsed||0)/duration))+'%';
@@ -11991,6 +11991,9 @@ async function boot() {
       Object.assign(display,alexShower.pose);facing=alexShower.pose.yaw;
     }else if(bedding){
       Object.assign(display,bedPose);facing=bedPose.yaw;
+    }else if(alexSwimFrame){
+      const {x,y,z,pitch,yaw}=alexSwimFrame;
+      Object.assign(display,{x,y,z,pitch,yaw,roll:0});facing=yaw;
     }else{
       display.x=alexDry?.x??approach(display.x,desired.x,seating||pose?10:11,frameAnimDt);
       display.y=approach(display.y,desired.y,seating||pose?10:10,frameAnimDt);
@@ -12196,6 +12199,9 @@ async function boot() {
       Object.assign(miraDisplay,miraShower.pose);miraFacing=miraShower.pose.yaw;
     }else if(miraBedding){
       Object.assign(miraDisplay,miraBedPose);miraFacing=miraBedPose.yaw;
+    }else if(miraSwimFrame){
+      const {x,y,z,pitch,yaw}=miraSwimFrame;
+      Object.assign(miraDisplay,{x,y,z,pitch,yaw,roll:0});miraFacing=yaw;
     }else{
       miraDisplay.x=miraDry?.x??approach(miraDisplay.x,miraDesired.x,miraSeating||miraPose?10:11,frameAnimDt);
       miraDisplay.y=approach(miraDisplay.y,miraDesired.y,miraSeating||miraPose?10:10,frameAnimDt);

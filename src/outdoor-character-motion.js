@@ -94,6 +94,20 @@ export function createOutdoorMotion({pc,model,avatar}){
         const sign=i===0?1:-1,p=frame.stroke*2.9+i*Math.PI;
         const reach=Math.cos(p),pull=Math.sin(p);
         const [arm,elbow,hand,thigh,knee,foot]=joints[i];
+        if(frame.mode&&!frame.jump){
+          // Blend the catch into a narrow scull before rising. Keep the
+          // wrists close to the shoulders at the end of a run and on turns.
+          const drive=frame.mode==='travel'?Math.min(1,Math.max(0,(frame.pitch-9)/61)):0;
+          const scull=frame.mode==='hold'?0:Math.sin(p*.6);
+          const kick=Math.sin(2*p+i*Math.PI)*drive;
+          const a=drive*reach-(1-drive),b=drive*.88*pull+.1;
+          aim(arm,elbow,sign*(.04+.11*drive),a,b);
+          aim(elbow,hand,-sign*.06,drive*Math.cos(p-.7)-.75*(1-drive),
+            drive*.8*Math.sin(p-.7)+(1-drive)*(.28+.1*scull));
+          aim(thigh,knee,sign*.04,-1,.10+.19*kick);
+          aim(knee,foot,0,-1,-.15+.18*kick);
+          continue;
+        }
         if(frame.jump){
           const {bend,lift}=frame.jump;
           aim(arm,elbow,sign*.32,-.9+1.7*lift,-.4*bend+.42*lift);
