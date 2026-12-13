@@ -34,7 +34,7 @@ export async function initialLineageSource(t){
 // Genuine profile/migration/residence commands, ZERO simulation ticks.
 // Optional originCounter is explicitly synthetic selected-City2 allocator metadata.
 // It does not add receipts/proofs, alter poses/needs or claim evicted history.
-export async function citySocialLineageFixture(t,{originCounter=1,startMinutes=480}={},progress=null){
+export async function citySocialLineageFixture(t,{originCounter=1,startMinutes=480,mixed=false}={},progress=null){
  // Test-only fresh initial clock, before native normalization or profiles.
  // No played-save clock jump; the default480 recipe remains byte-exact.
  assert.ok(startMinutes===480||startMinutes===1421||startMinutes===1439.9);
@@ -71,12 +71,17 @@ export async function citySocialLineageFixture(t,{originCounter=1,startMinutes=4
  ok(commitCity3InitialMigration(ok(prepareCity3InitialMigration(ok(city2.captureCity3InitialMigration()).capture)).proposal,{expectedRuntimeRoot:city2.root}));
  const session=openCity3StorageSession(storage,options);assert.equal(session.status,'ready',session.reason);
  const addresses=[];
- for(const [lotId,pair] of [['sage-cottage',ids.slice(0,2)],['birch-court',ids.slice(2,4)]]){
+ const roster=mixed?[['sage-cottage',ids.slice(0,2)],['birch-court',[ids[2]]],['sun-court',[ids[3]]]]:
+  [['sage-cottage',ids.slice(0,2)],['birch-court',ids.slice(2,4)]];
+ for(const [lotId,pair] of roster){
   const first=ok(session.prepareResidence(session.state,{id:pair[0],lotId}));
   ok(session.commitResidence(first.preview,{confirmed:true}));
   const address={householdId:first.summary.householdId,dwellingId:first.summary.dwellingId,lotId};
-  const join=ok(session.prepareJoinResidence(session.state,{id:pair[1],lotId}));
-  ok(session.commitJoinResidence(join.preview,{confirmed:true}));addresses.push(address);
+  if(pair.length===2){
+   const join=ok(session.prepareJoinResidence(session.state,{id:pair[1],lotId}));
+   ok(session.commitJoinResidence(join.preview,{confirmed:true}));
+  }
+  addresses.push(address);
  }
  if(progress)storage.afterWrite(null);
  const state=session.state,predecessor=storage.pair().bound;
@@ -88,7 +93,7 @@ export async function citySocialLineageFixture(t,{originCounter=1,startMinutes=4
  const owners=addresses.map(address=>{
   const layout=parsed.layouts[address.householdId],bytes=raw(layout);
   assert.deepEqual(ok(validateCompactOwnerCheckpointBytes(bytes,{topology,address})).layout,layout);
-  assert.equal(Object.keys(layout.people).length,2);assert.equal(layout.shared.socialGraph.nextSeq,1);
+  assert.deepEqual(Object.keys(layout.people),roster.find(([lot])=>lot===address.lotId)[1]);assert.equal(layout.shared.socialGraph.nextSeq,1);
   assert.equal(Object.keys(layout.shared.world.outdoors.gardens??{}).length,0);
   return {address,layout,bytes,ids:Object.keys(layout.people),inputHash:hash(bytes)};
  });

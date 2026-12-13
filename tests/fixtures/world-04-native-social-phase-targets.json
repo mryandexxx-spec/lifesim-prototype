@@ -1,7 +1,7 @@
 {
   "provenance": {
     "kind": "STATIC_DECLARATION_RANGES_FOR_PRECISE_COVERAGE",
-    "code": "6a9bd61c",
+    "code": "5f85140d",
     "units": "UTF-16, end exclusive",
     "previousPositiveMetadata": {
       "kind": "PUBLIC_NATIVE_COVERAGE_METADATA_ONLY",
@@ -32,28 +32,28 @@
     {
       "file": "src/resident-activity-runtime.js",
       "name": "tickIndependentSoloHousehold",
-      "sourceSha256": "7dfb230490d4ab56127beeafac84ccf4d428500172e1901f5a3d0482e22c5130",
+      "sourceSha256": "4da154882db4418ba55cb95ba93b013120786010375cc40a1b40543f172d222e",
       "entry": {
-        "startOffset": 105802,
-        "endOffset": 106487
+        "startOffset": 105829,
+        "endOffset": 106514
       }
     },
     {
       "file": "src/resident-activity-runtime.js",
       "name": "tickDetachedCompactOrdinarySocialAtClock",
-      "sourceSha256": "7dfb230490d4ab56127beeafac84ccf4d428500172e1901f5a3d0482e22c5130",
+      "sourceSha256": "4da154882db4418ba55cb95ba93b013120786010375cc40a1b40543f172d222e",
       "entry": {
-        "startOffset": 108911,
-        "endOffset": 109082
+        "startOffset": 109090,
+        "endOffset": 109261
       }
     },
     {
       "file": "src/resident-activity-runtime.js",
       "name": "runDetachedCompactPhases",
-      "sourceSha256": "7dfb230490d4ab56127beeafac84ccf4d428500172e1901f5a3d0482e22c5130",
+      "sourceSha256": "4da154882db4418ba55cb95ba93b013120786010375cc40a1b40543f172d222e",
       "entry": {
-        "startOffset": 111484,
-        "endOffset": 112320
+        "startOffset": 112664,
+        "endOffset": 113500
       }
     }
   ],
@@ -79,28 +79,93 @@
     {
       "file": "src/resident-activity-runtime.js",
       "name": "tickIndependentSoloHousehold",
-      "sourceSha256": "7dfb230490d4ab56127beeafac84ccf4d428500172e1901f5a3d0482e22c5130",
+      "sourceSha256": "4da154882db4418ba55cb95ba93b013120786010375cc40a1b40543f172d222e",
       "entry": {
-        "startOffset": 105802,
-        "endOffset": 106487
+        "startOffset": 105829,
+        "endOffset": 106514
       }
     },
     {
       "file": "src/resident-activity-runtime.js",
       "name": "tickDetachedCompactOrdinarySocialDayRolloverAtClock",
-      "sourceSha256": "7dfb230490d4ab56127beeafac84ccf4d428500172e1901f5a3d0482e22c5130",
+      "sourceSha256": "4da154882db4418ba55cb95ba93b013120786010375cc40a1b40543f172d222e",
       "entry": {
-        "startOffset": 109090,
-        "endOffset": 109271
+        "startOffset": 109269,
+        "endOffset": 109450
       }
     },
     {
       "file": "src/resident-activity-runtime.js",
       "name": "runDetachedCompactPhases",
-      "sourceSha256": "7dfb230490d4ab56127beeafac84ccf4d428500172e1901f5a3d0482e22c5130",
+      "sourceSha256": "4da154882db4418ba55cb95ba93b013120786010375cc40a1b40543f172d222e",
       "entry": {
-        "startOffset": 111484,
-        "endOffset": 112320
+        "startOffset": 112664,
+        "endOffset": 113500
+      }
+    }
+  ],
+  "mixed": [
+    {
+      "file": "src/sports-league.js",
+      "name": "advanceSportsWorld",
+      "sourceSha256": "c1ba38825f65ae57dc4e93c92f07dbeb7dd5ae2e76e10b2f4fb28c897ca916d5",
+      "entry": {
+        "startOffset": 5780,
+        "endOffset": 7290
+      }
+    },
+    {
+      "file": "src/household-clock.js",
+      "name": "settleHouseholdSportsTime",
+      "sourceSha256": "361a40b8dbe5813749fc4735c504135e40bfd6c117c72536486c87e554929770",
+      "entry": {
+        "startOffset": 2389,
+        "endOffset": 2582
+      }
+    },
+    {
+      "file": "src/resident-activity-runtime.js",
+      "name": "tickIndependentSoloHousehold",
+      "sourceSha256": "4da154882db4418ba55cb95ba93b013120786010375cc40a1b40543f172d222e",
+      "entry": {
+        "startOffset": 105829,
+        "endOffset": 106514
+      }
+    },
+    {
+      "file": "src/resident-activity-runtime.js",
+      "name": "tickDetachedCompactOrdinarySocialAtClock",
+      "sourceSha256": "4da154882db4418ba55cb95ba93b013120786010375cc40a1b40543f172d222e",
+      "entry": {
+        "startOffset": 109090,
+        "endOffset": 109261
+      }
+    },
+    {
+      "file": "src/resident-activity-runtime.js",
+      "name": "runDetachedCompactPhases",
+      "sourceSha256": "4da154882db4418ba55cb95ba93b013120786010375cc40a1b40543f172d222e",
+      "entry": {
+        "startOffset": 112664,
+        "endOffset": 113500
+      }
+    },
+    {
+      "file": "src/resident-activity-runtime.js",
+      "name": "tickDetachedCompactCareAtClock",
+      "sourceSha256": "4da154882db4418ba55cb95ba93b013120786010375cc40a1b40543f172d222e",
+      "entry": {
+        "startOffset": 106891,
+        "endOffset": 107069
+      }
+    },
+    {
+      "file": "src/resident-activity-runtime.js",
+      "name": "tickDetachedCompactCareerAtClock",
+      "sourceSha256": "4da154882db4418ba55cb95ba93b013120786010375cc40a1b40543f172d222e",
+      "entry": {
+        "startOffset": 110361,
+        "endOffset": 110543
       }
     }
   ]
