@@ -5,7 +5,7 @@
  * Only the separate guarded migration factory may authorize storage writes.
  */
 import {parseCityEnvelope,readCitySourceFence} from './persisted-state.js';
-import {projectCity3OrdinarySocialStep,projectCity3OrdinarySocialCommand,projectCity3CompactDraftJoin,prepareCityOwnerMigration,verifyCityOwnerMigration,restoreCityOwnerState,projectCity3DraftResidence,projectCity3CompactCareStep,projectCity3CareerStep,projectCity3CareerDayRollover,projectCity3CompactCareDayRolloverStep,beginCity3CompactCareSequence,CITY3_CARE_BATCH_STEPS} from './city3-owner-state.js';
+import {projectCity3OrdinarySocialStep,projectCity3OrdinarySocialDayRollover,projectCity3OrdinarySocialCommand,projectCity3CompactDraftJoin,prepareCityOwnerMigration,verifyCityOwnerMigration,restoreCityOwnerState,projectCity3DraftResidence,projectCity3CompactCareStep,projectCity3CareerStep,projectCity3CareerDayRollover,projectCity3CompactCareDayRolloverStep,beginCity3CompactCareSequence,CITY3_CARE_BATCH_STEPS} from './city3-owner-state.js';
 import {catalogSnapshot} from './catalog.js';
 import {ownedEffectKey} from './effect-address.js';
 
@@ -341,19 +341,28 @@ export function prepareCity3SocialCancel(bytes,command,topology,catalog=topology
 export function prepareCity3SocialStep(bytes,topology,catalog=topology?.catalog){
  return prepareSocialContinuation(bytes,topology,catalog,'step');
 }
+export function prepareCity3SocialDayRollover(bytes,topology,catalog=topology?.catalog){
+ return prepareSocialContinuation(bytes,topology,catalog,'rollover');
+}
 function prepareSocialContinuation(bytes,topology,catalog,kind,command){
  return guarded(()=>{
   const previous=readAny(bytes,topology,catalog),old=previous.envelope,stateBytes=JSON.stringify(old.state);
-  const built=kind==='step'?projectCity3OrdinarySocialStep(old.recovery.bytes,stateBytes,topology,catalog):
+  const step=kind==='rollover'?projectCity3OrdinarySocialDayRollover:kind==='step'?projectCity3OrdinarySocialStep:null;
+  const built=step?step(old.recovery.bytes,stateBytes,topology,catalog):
    projectCity3OrdinarySocialCommand(old.recovery.bytes,stateBytes,topology,kind,command,catalog);
   if(!built.ok)return built;
-  if(kind==='step'&&old.state.clock.paused){
+  if(step&&old.state.clock.paused){
    need(built.summary.steps===0&&built.bytes===stateBytes,'city3-social-paused-inverse');
    same(built.layouts,previous.layouts,'city3-social-paused-inverse');
    return Object.freeze({ok:true,changed:false,bytes,parsed:previous,summary:built.summary});
   }
   const next=encodeCheckedCurrentContinuation(bytes,previous,built,topology,catalog);
   need(next.changed,'city3-social-unchanged');
+  if(kind==='rollover'){
+   const before=old.state.clock.minutes,after=next.parsed.envelope.state.clock.minutes;
+   need(built.summary.steps===1&&after===before+.3&&Math.floor(before/1440)+1===Math.floor(after/1440),'city3-social-step-scope');
+   same(next.parsed.layouts,built.layouts,'city3-social-native-output-inverse');
+  }
   return Object.freeze({...next,summary:built.summary});
  });
 }

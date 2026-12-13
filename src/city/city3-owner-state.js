@@ -13,7 +13,7 @@ import {indexPopulationIdentities} from '../population-directory.js';
 import {MAX_PEOPLE,MAX_PAIRS} from '../social-graph.js';
 import {archivedResidentIds,deletedResidentIds} from '../resident-history-ids.js';
 import {assertNativeSocialOriginFloor} from './social-lineage.js';
-import {applyCompactOrdinarySocialCommand,prepareCompactDraftJoinLayout,prepareCompactDraftResidenceLayout,qualifyCompactLocalAction,restoreIndependentCheckpointBytes,advanceCompactOrdinarySocialAtCityClock,advanceCompactCareOwnerAtCityClock,advanceCompactCareerOwnerAtCityClock,advanceCompactCareerOwnerDayRolloverAtCityClock,advanceCompactCareOwnerDayRolloverAtCityClock,beginDetachedCompactCareWorkset} from '../independent-migration-stage.js';
+import {applyCompactOrdinarySocialCommand,prepareCompactDraftJoinLayout,prepareCompactDraftResidenceLayout,qualifyCompactLocalAction,restoreIndependentCheckpointBytes,advanceCompactOrdinarySocialAtCityClock,advanceCompactOrdinarySocialDayRolloverAtCityClock,advanceCompactCareOwnerAtCityClock,advanceCompactCareerOwnerAtCityClock,advanceCompactCareerOwnerDayRolloverAtCityClock,advanceCompactCareOwnerDayRolloverAtCityClock,beginDetachedCompactCareWorkset} from '../independent-migration-stage.js';
 import {compactOrdinarySocialScope} from './ordinary-social-scope.js';
 import {assertCanonicalSocialGraph} from './social-graph-inverse.js';
 import {advanceHouseholdRuntime} from '../household.js';
@@ -451,6 +451,12 @@ export function projectCity3OrdinarySocialCommand(sourceBytes,previousStateBytes
  * not write authority. The actual selected session must invoke this itself
  * and mint its own private preview; callers cannot submit this result. */
 export function projectCity3OrdinarySocialStep(sourceBytes,previousStateBytes,topology,catalog=topology?.catalog){
+ return projectSocialPhase(sourceBytes,previousStateBytes,topology,catalog,false);
+}
+export function projectCity3OrdinarySocialDayRollover(sourceBytes,previousStateBytes,topology,catalog=topology?.catalog){
+ return projectSocialPhase(sourceBytes,previousStateBytes,topology,catalog,true);
+}
+function projectSocialPhase(sourceBytes,previousStateBytes,topology,catalog,rollover){
  let phase=null;
  const result=guarded(()=>{
   const {parsed,previous,old,hid,others,layout}=ordinarySocialOwners(sourceBytes,previousStateBytes,topology,catalog);
@@ -458,7 +464,7 @@ export function projectCity3OrdinarySocialStep(sourceBytes,previousStateBytes,to
   if(old.clock.paused)return freeze({ok:true,state:previous.state,bytes:previousStateBytes,layouts:previous.layouts,
    eventsByOwner:Object.fromEntries([hid,...others].map(id=>[id,[]])),
    summary:{qualificationOnly:true,steps:0,minutes:0,ownerOrder:[hid,...others],allocationIntervals:{}}});
-  need(Math.floor(old.clock.minutes/1440)===Math.floor(after/1440),'city3-social-step-scope');
+  need(Math.floor(old.clock.minutes/1440)+(rollover?1:0)===Math.floor(after/1440),'city3-social-step-scope');
   let next=old.systems.socialGraph.nextSeq;
   const access=ok(deriveCity3ControlledAccess(old,layout,topology)),seeded=copy(layout);
   seeded.shared.socialGraph.nextSeq=next;
@@ -480,7 +486,8 @@ export function projectCity3OrdinarySocialStep(sourceBytes,previousStateBytes,to
   next=controlled.shared.socialGraph.nextSeq;
   for(const id of others){
    const local=previous.layouts[id],input=copy(local);input.shared.socialGraph.nextSeq=next;
-   const stepped=advanceCompactOrdinarySocialAtCityClock(JSON.stringify({kind:'mob-independent-checkpoint',schema:1,layout:input}),
+   const advance=rollover?advanceCompactOrdinarySocialDayRolloverAtCityClock:advanceCompactOrdinarySocialAtCityClock;
+   const stepped=advance(JSON.stringify({kind:'mob-independent-checkpoint',schema:1,layout:input}),
     {topology,address:addressOf(old,id),after,sportsWorld:controlled.shared.sportsWorld});
    phase={householdId:id,prior:input,observed:stepped.layout??stepped.observed??null,events:stepped.events??[],
     eventsCompleteness:stepped.ok?'native-phase-returned':stepped.eventsCompleteness??'native-phase-not-confirmed'};

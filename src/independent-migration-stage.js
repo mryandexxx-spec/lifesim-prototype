@@ -10,7 +10,7 @@ import {projectEconomyIntent,adoptEconomyIntent} from './city/economy-owner.js';
 import {inspectV1Save} from './qsk-09-save-safety.js';
 import {loadHousehold,newHousehold,setHouseholdAutonomy,advanceHouseholdRuntime} from './household.js';
 import {detachLoadedV1Household,reassembleLoadedV1Household,createIndependentSoloHousehold,createDetachedHouseholdIndex,savedResidentActor,snapshotIndependentHousehold,isIndependentIntegratedHousehold} from './resident-registry.js';
-import {residentIdsForSimulation,cancelAdditionalResidentAction,extraRouteTravelBudget,residentCollisionFree,residentSegmentClear,enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions,ordinaryPersonalStopAllowed,ordinaryPersonalStopRelease,applyOrdinaryPersonalStop,playerPoolStopAllowed,applyPlayerPoolStop,dispatchAdditionalResidentQueues,tickAdditionalResidents,tickDetachedCompactCareAtClock,tickDetachedCompactOrdinarySocialAtClock,tickDetachedCompactCareerAtClock,tickDetachedCompactCareerDayRolloverAtClock,tickDetachedCompactCareDayRolloverAtClock,tickIndependentSoloHousehold} from './resident-activity-runtime.js';
+import {residentIdsForSimulation,cancelAdditionalResidentAction,extraRouteTravelBudget,residentCollisionFree,residentSegmentClear,enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions,ordinaryPersonalStopAllowed,ordinaryPersonalStopRelease,applyOrdinaryPersonalStop,playerPoolStopAllowed,applyPlayerPoolStop,dispatchAdditionalResidentQueues,tickAdditionalResidents,tickDetachedCompactCareAtClock,tickDetachedCompactOrdinarySocialAtClock,tickDetachedCompactOrdinarySocialDayRolloverAtClock,tickDetachedCompactCareerAtClock,tickDetachedCompactCareerDayRolloverAtClock,tickDetachedCompactCareDayRolloverAtClock,tickIndependentSoloHousehold} from './resident-activity-runtime.js';
 import {sanitizeQueueCommand,retryBlockedAction,newActionQueues,restoreActionQueues,prepareQueueEdit,blockedActions,upgradeActionQueuesForTravel,restoreTravelActionQueues,enqueueAction} from './action-queue.js';
 import {spatialContext,residentAtHome} from './city/spatial-context.js';
 import {enqueueNativeTravel,cancelNativeTravel,parkAwayHomeHead,applyNativeTravelHandoff} from './city/spatial-runtime.js';
@@ -874,15 +874,22 @@ export function applyCompactOrdinarySocialCommand(raw,{topology,address},kind,ac
 /** One detached ordinary social phase at a caller-derived common clock and
  * league. Pure native transport, not a selected predecessor or write token.
  * All personal/shared fields still pass the full native inverse. */
-export function advanceCompactOrdinarySocialAtCityClock(raw,{topology,address,after,sportsWorld}={}){
+export function advanceCompactOrdinarySocialAtCityClock(raw,options={}){
+ return advanceCompactSocial(raw,options,false);
+}
+export function advanceCompactOrdinarySocialDayRolloverAtCityClock(raw,options={}){
+ return advanceCompactSocial(raw,options,true);
+}
+function advanceCompactSocial(raw,{topology,address,after,sportsWorld},rollover){
  let root=null,geometry=null,prior=null,observed=null,nativeCompleted=false;const events=[];
  try{
   const read=readCompactOwnerCheckpoint(raw,{topology,address});if(!read.ok)return read;
   root=read.root;geometry=read.geometry;const before=read.proof.layout,s=before.shared,ids=Object.keys(before.people);
   assert(compactOrdinarySocialScope(before)&&!before.clock.paused&&after===before.clock.minutes+.3&&
-   Math.floor(before.clock.minutes/1440)===Math.floor(after/1440),'checkpoint-compact-social-step-scope');
+   Math.floor(before.clock.minutes/1440)+(rollover?1:0)===Math.floor(after/1440),'checkpoint-compact-social-step-scope');
   prior=copy(before);
-  assert(tickDetachedCompactOrdinarySocialAtClock(root,geometry,after,sportsWorld,events)===true,'checkpoint-compact-social-native-step');
+  const advance=rollover?tickDetachedCompactOrdinarySocialDayRolloverAtClock:tickDetachedCompactOrdinarySocialAtClock;
+  assert(advance(root,geometry,after,sportsWorld,events)===true,'checkpoint-compact-social-native-step');
   nativeCompleted=true;
   observed=snapshotIndependentHousehold(root);
   assert(compactOrdinarySocialScope(observed),'checkpoint-compact-social-output-scope');

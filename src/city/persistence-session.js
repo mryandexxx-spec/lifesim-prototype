@@ -9,7 +9,7 @@ import {spatialContext} from './spatial-context.js';
 import {loadHousehold,newHousehold} from '../household.js';
 import {inspectV1Save} from '../qsk-09-save-safety.js';
 import {createCityBinding,createCityLegacyIntake,parseCityEnvelope,encodeCityEnvelope,readCitySourceFence,nativeRecoveryMaterial,upgradeCityEnvelopeForTravel} from './persisted-state.js';
-import {prepareCity3SocialEnqueue,prepareCity3SocialCancel,prepareCity3SocialStep,prepareCity3CompactDraftJoinEnvelope,prepareCity3InitialEnvelope,parseCity3InitialEnvelope,parseCity3Envelope,prepareCity3CurrentEnvelope,prepareCity3DraftResidenceEnvelope,prepareCity3CompactCareStep,prepareCity3CareerStep,prepareCity3CareerDayRollover,prepareCity3CompactCareDayRolloverStep,prepareCity3CompactCareBatch,CITY3_CARE_BATCH_STEPS} from './city3-envelope.js';
+import {prepareCity3SocialEnqueue,prepareCity3SocialCancel,prepareCity3SocialStep,prepareCity3SocialDayRollover,prepareCity3CompactDraftJoinEnvelope,prepareCity3InitialEnvelope,parseCity3InitialEnvelope,parseCity3Envelope,prepareCity3CurrentEnvelope,prepareCity3DraftResidenceEnvelope,prepareCity3CompactCareStep,prepareCity3CareerStep,prepareCity3CareerDayRollover,prepareCity3CompactCareDayRolloverStep,prepareCity3CompactCareBatch,CITY3_CARE_BATCH_STEPS} from './city3-envelope.js';
 import {projectCityOwnerLayouts,deriveCity3ControlledAccess} from './city3-owner-state.js';
 import {previewNativeDestination} from './spatial-runtime.js';
 import {catalogSnapshot} from './catalog.js';
@@ -488,10 +488,10 @@ export function openCity3StorageSession(storage,{sourceKey,key,lease,...options}
    slot.busy=true;
    try{
     const fresh=checkPair();if(!fresh.ok)return fresh;
-    const step=kind==='social-step';
+    const step=kind==='social-rollover'?prepareCity3SocialDayRollover:kind==='social-step'?prepareCity3SocialStep:null;
     if(count!==(step?1:2))return refuse('city3-social-request');
     if(expectedState!==current.envelope.state)return refuse('stale-city3-state');
-    const made=step?prepareCity3SocialStep(outer,topology,topology.currentCatalog):
+    const made=step?step(outer,topology,topology.currentCatalog):
      (kind==='social-enqueue'?prepareCity3SocialEnqueue:prepareCity3SocialCancel)(outer,command,topology,topology.currentCatalog);
     const still=checkPair();if(!still.ok)return still;
     if(!made.ok)return {...made,writeState:'not-attempted'};
@@ -602,6 +602,14 @@ export function openCity3StorageSession(storage,{sourceKey,key,lease,...options}
    commitSocialCancel(preview){
     if(arguments.length!==1)return fail('city3-social-request',{writeState:'not-attempted'});
     return commitPreview(preview,'social-cancel');
+   },
+   prepareSocialDayRollover(state){return prepareSocialOperation(state,'social-rollover',undefined,arguments.length);},
+   discardSocialDayRollover(preview){
+    return !slot.busy&&arguments.length===1&&previews.get(preview)?.kind==='social-rollover'&&previews.delete(preview);
+   },
+   commitSocialDayRollover(preview){
+    if(arguments.length!==1)return fail('city3-social-request',{writeState:'not-attempted'});
+    return commitPreview(preview,'social-rollover');
    },
    prepareSocialStep(state){return prepareSocialOperation(state,'social-step',undefined,arguments.length);},
    discardSocialStep(preview){

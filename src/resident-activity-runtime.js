@@ -1779,9 +1779,15 @@ function tickDetachedCompactCareAtClockImpl(root,geometry,after,sportsWorld,even
  * admission remains unchanged. The caller supplies a common clock/league;
  * this adapter never advances the league or grants City3/write authority. */
 export function tickDetachedCompactOrdinarySocialAtClock(root,geometry,after,sportsWorld,eventSink){
+ return tickCompactSocial(root,geometry,after,sportsWorld,eventSink,false);
+}
+export function tickDetachedCompactOrdinarySocialDayRolloverAtClock(root,geometry,after,sportsWorld,eventSink){
+ return tickCompactSocial(root,geometry,after,sportsWorld,eventSink,true);
+}
+function tickCompactSocial(root,geometry,after,sportsWorld,eventSink,rollover){
  if(!isIndependentIntegratedHousehold(root)||spatialContext(root)||!compactNativeLotView(geometry,root.world)||
   root.paused||root.autonomy.enabled||after!==root.minutes+.3||
-  gameDayIndex(root.minutes)!==gameDayIndex(after)||!sportsWorld||!Array.isArray(eventSink)||
+  gameDayIndex(root.minutes)+(rollover?1:0)!==gameDayIndex(after)||!sportsWorld||!Array.isArray(eventSink)||
   Object.keys(root.world.outdoors?.gardens??{}).length!==0||
   !compactOrdinarySocialScope(snapshotIndependentHousehold(root)))throw Error('city3-compact-social-step-scope');
  return runDetachedCompactPhases(root,after,sportsWorld,eventSink,false);
