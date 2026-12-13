@@ -34,7 +34,7 @@ export async function initialLineageSource(t){
 // Genuine profile/migration/residence commands, ZERO simulation ticks.
 // Optional originCounter is explicitly synthetic selected-City2 allocator metadata.
 // It does not add receipts/proofs, alter poses/needs or claim evicted history.
-export async function citySocialLineageFixture(t,{originCounter=1,startMinutes=480}={}){
+export async function citySocialLineageFixture(t,{originCounter=1,startMinutes=480}={},progress=null){
  // Test-only fresh initial clock, before native normalization or profiles.
  // No played-save clock jump; the default480 recipe remains byte-exact.
  assert.ok(startMinutes===480||startMinutes===1439.9);
@@ -48,7 +48,7 @@ export async function citySocialLineageFixture(t,{originCounter=1,startMinutes=4
    personality:createProfile(i===0||i===2?['social.outgoing','habits.neat']:['temperament.calm','habits.neat']),
    aspirationId:'home',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}
   },loadHousehold));
-  root=created.root;ids.push(created.id);
+  root=created.root;ids.push(created.id);progress?.({ids:[...ids]});
  }
  assert.deepEqual(ids,['resident_3','resident_4','resident_5','resident_6','resident_7']);
  // Disclosed synthetic allocator-only metadata, never a claim that omitted
@@ -56,6 +56,7 @@ export async function citySocialLineageFixture(t,{originCounter=1,startMinutes=4
  assert.ok(Number.isSafeInteger(originCounter)&&originCounter>=1&&originCounter<=1e9);
  const original=JSON.stringify(root),storage=memory({source:original,bound:null});
  const grant=await acquireSaveLease(lockProvider(),BOUND_KEY);assert.equal(grant.status,'held');
+ if(progress)storage.afterWrite(()=>progress({calls:copy(storage.calls)}));
  const lease=grant.lease;t.after(()=>releaseSaveLease(lease));
  const options={...topology,sourceKey:SOURCE_KEY,key:BOUND_KEY,lease};
  const native=openIndependentStorageSession(storage,SOURCE_KEY,BOUND_KEY);assert.equal(native.status,'ready',native.reason);
@@ -77,6 +78,7 @@ export async function citySocialLineageFixture(t,{originCounter=1,startMinutes=4
   const join=ok(session.prepareJoinResidence(session.state,{id:pair[1],lotId}));
   ok(session.commitJoinResidence(join.preview,{confirmed:true}));addresses.push(address);
  }
+ if(progress)storage.afterWrite(null);
  const state=session.state,predecessor=storage.pair().bound;
  session.retire();const cold=openCity3StorageSession(storage,options);assert.equal(cold.status,'ready',cold.reason);
  assert.deepEqual(cold.state,state);
