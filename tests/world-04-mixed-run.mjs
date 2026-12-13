@@ -4,6 +4,10 @@ import {Session} from 'node:inspector';
 import {readFileSync,writeFileSync,renameSync} from 'node:fs';
 import {nativeSocialOracle,ok,copy,hash,topology} from './world-04-social-lineage-fixture.mjs';
 import {memory,lockProvider,SOURCE_KEY,BOUND_KEY} from './world-02-c-storage-fixture.mjs';
+import {acceptCareerOffer} from '../src/career-job-board.js';
+import {queueAddressedSocial} from '../src/resident-social-runtime.js';
+import {enqueueAction} from '../src/action-queue.js';
+import {dispatchAdditionalResidentQueues} from '../src/resident-activity-runtime.js';
 import {advanceHouseholdRuntime} from '../src/household.js';
 import {snapshotIndependentHousehold} from '../src/resident-registry.js';
 import {restoreIndependentCheckpointBytes} from '../src/independent-migration-stage.js';
@@ -26,11 +30,21 @@ function reference(){
  const addresses={};
  for(const f of b.owners){
   const id=f.address.householdId;addresses[id]=f.address;
-  roots[id]=nativeSocialOracle({...f,layout:active.input[id]});
+  roots[id]=nativeSocialOracle(f);
  }
+ // Bootstrap only from the actual quiescent roots. Rebuild the saved
+ // active input through the original commands, with no simulation ticks.
+ const employed=roots[ids[1]],social=roots[ids[2]],care=roots[ids[3]];
+ employed.careerSystem.nextEmploymentId=b.cityState.registry.allocators.nextEmploymentId;
+ const offer=ok(record('offer',acceptCareerOffer(employed,'resident_5','editorial')));
+ assert.deepEqual(offer,data.offer);employed.careerSystem=offer.careerSystem;
+ assert.deepEqual(record('invite',queueAddressedSocial(social,'resident_3','resident_4','talk')),data.invite);
+ assert.deepEqual(record('task',enqueueAction(care.actionQueues,'resident_6',
+  {type:'object',actionId:'shower',targetInstanceId:'compact-shower-1'})),data.task);
+ assert.deepEqual(record('dispatch',dispatchAdditionalResidentQueues(care)),data.dispatch);
  const layouts=()=>Object.fromEntries(ids.map(id=>[id,snapshotIndependentHousehold(roots[id])]));
  assert.deepEqual(order,ids);assert.deepEqual(Object.values(roles),['career','social','care']);
- assert.deepEqual(layouts(),active.input);
+ assert.deepEqual(record('initial reference',layouts()),active.input);
  let seq=100;
  function step(last=3){
   const row={seq,events:{},hashes:{}};r.history.push(row);
