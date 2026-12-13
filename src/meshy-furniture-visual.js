@@ -195,6 +195,94 @@ export function applyNativeFurnitureParts(bound,amount){
   }
 }
 
+
+// Authored sleep presentation: same native slot progress as the character;
+// no gameplay timers, no per-SKU controller, no replacement of the bed body.
+const bedSmooth=t=>{t=qClamp(t);return t*t*(3-2*t);};
+const bedMix=(a,b,t)=>a+(b-a)*t;
+export function bedPartFrame(desc,rest,progress){
+  const p=qClamp(Number.isFinite(progress)?progress:0);
+  const prep=bedSmooth(p/.24);
+  let scale,anchor,enabled=true;
+  if(desc.kind==='drape'){
+    // Gather towards the foot first, then lower outside the mattress.
+    const gather=bedSmooth(p/.16),drop=bedSmooth((p-.16)/.08);
+    scale=[bedMix(1,desc.scale[0],gather),bedMix(1,desc.scale[1],drop),bedMix(1,desc.scale[2],gather)];
+    anchor=desc.anchor.map((v,i)=>bedMix(v,desc.target[i],i===1?drop:gather));
+  }else if(desc.kind==='sleep'){
+    enabled=p>0;
+    scale=[1,bedMix(.08,1,prep),1];
+    anchor=desc.anchor;
+  }else{
+    scale=desc.scale.map(v=>bedMix(1,v,prep));
+    anchor=desc.anchor.map((v,i)=>bedMix(v,desc.target[i],prep));
+  }
+  return {enabled,scale,position:anchor.map((v,i)=>v-scale[i]*(desc.anchor[i]-rest[i]))};
+}
+function bindBedPresentation(root,spec,fit){
+  const profile=spec?.bedding;
+  if(!profile)return null;
+  const triple=a=>Array.isArray(a)&&a.length===3&&a.every(Number.isFinite);
+  const xyz=v=>[v.x,v.y,v.z];
+  const near=(a,b)=>a.every((v,i)=>Math.abs(v-b[i])<1e-5);
+  if(profile.version!==1||profile.capability!=='sleep'||spec.prefabId!=='bed'||
+    spec.authoredSpace!=='instance-local'||spec.boundsSpace!=='scene'||
+    !fit||fit.rotationX!==0||fit.rotationY!==0||!near(xyz(fit.scale),[1,1,1])||
+    !near(xyz(fit.offset),[0,0,0])||!triple(profile.coverColor)||
+    profile.coverColor.some(v=>v<0||v>1)||!Number.isFinite(profile.dim)||profile.dim<0||profile.dim>1||
+    !Array.isArray(profile.parts)||profile.parts.length<2||profile.parts.length>12||
+    !/^[a-f0-9]{64}$/.test(spec.sha256||''))throw Error('Invalid authored bed profile');
+  const nodes=[];function walk(n){nodes.push(n);for(const child of n.children||[])walk(child);}walk(root);
+  function unique(name){
+    const hits=nodes.filter(n=>n.name===name);
+    if(hits.length!==1||hits[0]===root||!hits[0].findComponents('render').some(c=>c.meshInstances?.length))
+      throw Error('Missing or duplicate authored bedding part '+name);
+    const n=hits[0];
+    for(let p=n;p;p=p.parent){
+      if(!near(xyz(p.getLocalScale()),[1,1,1])||!near(xyz(p.getLocalEulerAngles()),[0,0,0]))
+        throw Error('Nonidentity authored bed basis '+name);
+      if(p===root)break;
+    }
+    return n;
+  }
+  const names=new Set([profile.accent]),parts=[];
+  for(const desc of profile.parts){
+    if(typeof desc.name!=='string'||names.has(desc.name)||!['left','right','shared'].includes(desc.slot)||
+      !['drape','tuck','sleep'].includes(desc.kind)||!triple(desc.anchor)||!triple(desc.target)||
+      !triple(desc.scale)||desc.scale.some(v=>v<=0||v>1))throw Error('Invalid authored bedding descriptor');
+    names.add(desc.name);const part=unique(desc.name),rest=xyz(part.getLocalPosition());
+    if(!rest.every(Number.isFinite))throw Error('Invalid bed pivot '+desc.name);
+    parts.push({part,desc,rest});
+  }
+  for(const slot of ['left','right']){
+    if(parts.filter(b=>b.desc.slot===slot&&b.desc.kind==='drape').length!==1||
+      parts.filter(b=>b.desc.slot===slot&&b.desc.kind==='sleep').length!==1)
+      throw Error('Missing independent sleep slot '+slot);
+  }
+  for(const b of parts)for(let n=b.part.parent;n&&n!==root;n=n.parent)
+    if(parts.some(p=>p.part===n))throw Error('Nested authored bedding parts');
+  const accent=unique(profile.accent),emission=[];
+  for(const c of accent.findComponents('render'))for(const mi of c.meshInstances){
+    const material=mi.material.clone();
+    if(!Number.isFinite(material.emissiveIntensity)){material.destroy();throw Error('Invalid authored bed emission');}
+    mi.material=material;emission.push({material,rest:material.emissiveIntensity});
+    accent.once('destroy',()=>material.destroy());
+  }
+  return {parts,emission,profile};
+}
+function applyBedPresentation(record){
+  const bound=record.bedParts;if(!bound)return;
+  const {left,right}=record.requestedBedding;
+  const key=left+':'+right;if(record.beddingKey===key)return;
+  const shared=Math.max(left,right);
+  for(const b of bound.parts){
+    const frame=bedPartFrame(b.desc,b.rest,b.desc.slot==='shared'?shared:record.requestedBedding[b.desc.slot]);
+    b.part.setLocalPosition(...frame.position);b.part.setLocalScale(...frame.scale);b.part.enabled=frame.enabled;
+  }
+  for(const e of bound.emission){e.material.emissiveIntensity=e.rest*(1-bound.profile.dim*bedSmooth(shared));e.material.update();}
+  record.beddingKey=key;
+}
+
 export function createMeshyFurnitureVisual({pc,app,onError=()=>{},onReady=()=>{},enabled=true}){
   const assets=new Map(),instances=new WeakMap();
   let failures=0,attached=0;
@@ -202,6 +290,7 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},onReady=()=>{}
   // the foot hem is fixed, the sides drape to mattress height, and only the
   // occupied half unfolds. No changes to the bed or the skin GLB buffers.
   let coverMesh=null,coverMaterial=null;
+  const coloredCoverMaterials=new Map();
   const casCovers=new WeakMap(),beddingFits=new WeakMap();
   async function fitBedding(sku,entity){
     if(!Object.hasOwn(BED_BEDDING_PROVENANCE,sku))return null;
@@ -211,7 +300,16 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},onReady=()=>{}
     if(!beddingFits.has(mesh))beddingFits.set(mesh,fitBedBeddingMesh(sku,mesh));
     return beddingFits.get(mesh);
   }
-  function quiltMaterial(){
+  function quiltMaterial(record=null){
+    const color=record?.bedProfile?.coverColor;
+    if(color){
+      const key=color.join(',');
+      if(!coloredCoverMaterials.has(key)){
+        const material=new pc.StandardMaterial();material.diffuse=new pc.Color(...color);
+        material.cull=pc.CULLFACE_NONE;material.update();coloredCoverMaterials.set(key,material);
+      }
+      return coloredCoverMaterials.get(key);
+    }
     if(!coverMaterial){
       coverMaterial=new pc.StandardMaterial();
       coverMaterial.diffuse=new pc.Color(.56,.58,.34);
@@ -219,7 +317,7 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},onReady=()=>{}
     }
     return coverMaterial;
   }
-  function createCover(node,slot){
+  function createCover(node,slot,record){
     if(!coverMesh){
       const positions=[],indices=[];
       const across=16,along=12;
@@ -241,15 +339,15 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},onReady=()=>{}
       coverMesh.setIndices(indices);coverMesh.update();
     }
     const part=new pc.Entity('Platform quilt '+slot);
-    part.addComponent('render',{meshInstances:[new pc.MeshInstance(coverMesh,quiltMaterial())]});
+    part.addComponent('render',{meshInstances:[new pc.MeshInstance(coverMesh,quiltMaterial(record))]});
     part.setLocalPosition(slot==='left'?-.56:.56,.48,1.12);
     part.enabled=false;node.addChild(part);
     return part;
   }
   function setBedCover(node,slot,unfold){
     const record=instances.get(node);
-    if(!record?.visual?.enabled||!['bed.platform','bed.canopy'].includes(record.sku))return false;
-    const part=record[slot]||(unfold>0?record[slot]=createCover(node,slot):null);
+    if(!record?.visual?.enabled||(!record.bedParts&&!Object.hasOwn(BED_BEDDING_PROVENANCE,record.sku)))return false;
+    const part=record[slot]||(unfold>0?record[slot]=createCover(node,slot,record):null);
     if(part){
       part.enabled=unfold>0;
       if(part.enabled)part.setLocalScale(1,Math.min(1,unfold*5),unfold);
@@ -277,7 +375,7 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},onReady=()=>{}
       if(!slots){slots={};casCovers.set(node,slots);}
       const mesh=new pc.Mesh(app.graphicsDevice),part=new pc.Entity('CAS quilt '+slot);
       mesh.setPositions(g.positions);mesh.setNormals(pc.calculateNormals(g.positions,g.indices));mesh.setIndices(g.indices);mesh.update();
-      part.addComponent('render',{meshInstances:[new pc.MeshInstance(mesh,quiltMaterial())]});
+      part.addComponent('render',{meshInstances:[new pc.MeshInstance(mesh,quiltMaterial(instances.get(node)))]});
       node.addChild(part);part.once('destroy',()=>mesh.destroy());
       record=slots[slot]={mesh,part,revision:0,samples:0,signature:null,sample:null};
     }else{
@@ -315,7 +413,8 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},onReady=()=>{}
     const components=node.findComponents('render');
     const overlays=[...new Set(components.map(c=>overlayOwner(c.entity,node)).filter(Boolean))];
     const fallback=components.filter(c=>c.enabled&&!overlayOwner(c.entity,node));
-    const record={sku,fit,fallback,overlays,visual:null,phase:'loading',modelId:null,missingParts:[],requestedAmount:0};
+    const record={sku,fit,fallback,overlays,visual:null,phase:'loading',modelId:null,missingParts:[],requestedAmount:0,
+      bedProfile:meshyFurnitureSpec(sku)?.bedding??null,requestedBedding:{left:0,right:0}};
     instances.set(node,record);
     node.once('destroy',()=>{record.phase='disposed';instances.delete(node);});
     const live=()=>record.phase==='loading'&&node.parent&&instances.get(node)===record;
@@ -340,6 +439,8 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},onReady=()=>{}
           renderEntity.setLocalScale(fit.scale.x,fit.scale.y,fit.scale.z);
         pivot.addChild(renderEntity);
         record.nativeParts=bindNativeFurnitureParts(renderEntity,meshyFurnitureSpec(sku),fit);
+        record.bedParts=bindBedPresentation(renderEntity,meshyFurnitureSpec(sku),fit);
+        applyBedPresentation(record);
         // Existing native fixture articulation, independent of body selection.
         const partName={'fixture.fridge':'upper-door','fixture.shower':'sliding-panel',
           'fixture.toilet':'flush-lever'}[sku];
@@ -448,12 +549,20 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},onReady=()=>{}
       fallbackEnabled:r.fallback.filter(c=>c.enabled).length,
       missingParts:[...r.missingParts],
       nativeParts:(r.nativeParts||[]).map(b=>{const p=b.part.getLocalPosition(),q=b.part.getLocalEulerAngles();return {name:b.part.name,position:[p.x,p.y,p.z],rotation:[q.x,q.y,q.z]};}),
+      ...(r.bedParts?{beddingParts:r.bedParts.parts.map(b=>({name:b.desc.name,enabled:b.part.enabled,position:[b.part.getLocalPosition().x,b.part.getLocalPosition().y,b.part.getLocalPosition().z],scale:[b.part.getLocalScale().x,b.part.getLocalScale().y,b.part.getLocalScale().z]}))}:{}),
       assetHold:FURNITURE_ASSET_HOLDS[r.sku]??null,
       overlays:r.overlays.map(o=>({name:o.name,visible:visibleMeshes(o.findComponents('render'))>0,
         role:SURFACE_ROLES.find(role=>o.tags.has(OVERLAY_TAG+':'+role))||'effect'}))};
   }
   return Object.freeze({
     attach,setBedCover,setCasBedCover,casBedCoverStatus,presentationStatus,fixtureContactFrame,
+    setBedPresentation(node,progress){
+      const r=instances.get(node);
+      if(!r?.bedProfile||![progress?.left,progress?.right].every(Number.isFinite))return false;
+      r.requestedBedding={left:qClamp(progress.left),right:qClamp(progress.right)};
+      if(r.phase==='ready')applyBedPresentation(r);
+      return true;
+    },
     bedBeddingFitStatus(node){const r=node&&instances.get(node);return r?.bedding?{...r.bedding,visible:!!r.visual?.enabled}:null;},
     setFixtureMotion(node,amount){
       const r=instances.get(node);
