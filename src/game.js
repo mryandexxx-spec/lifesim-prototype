@@ -12789,10 +12789,12 @@ async function boot() {
       if(item.prefabId!=='bed'||item.location!=='home')continue;
       const node=decorNodes.get(item.instanceId);
       if(!node)continue;
+      const beddingProgress={left:0,right:0};
       for(const slot of ['left','right']){
         const progress=Math.max(...HOUSEHOLD_IDS.map(id=>
           bedVisualTargets[id]===item.instanceId&&bedStates[id].slot===slot
             ?bedStates[id].progress:0),...residentCasSceneIds(game).map(id=>{const care=casCareFrames.get(id);return care?.kind==='bed'&&care.targetId===item.instanceId&&care.slot===slot?care.progress:0;}));
+        beddingProgress[slot]=progress;
         const quilt=bedBeddingPose(progress),bx=BED_SLOTS[slot].x,unfold=Math.max(0,quilt.depth-.45);
         const casId=residentCasSceneIds(game).find(id=>{const c=casCareFrames.get(id);return c?.kind==='bed'&&c.targetId===item.instanceId&&c.slot===slot;});
         const casCare=casId?casCareFrames.get(casId):null;
@@ -12825,6 +12827,7 @@ async function boot() {
           trim.setLocalPosition(bx+2.62,quilt.y+.09,quilt.trimZ+1.425);
         }
       }
+      meshyFurniture.setBedPresentation(node,beddingProgress);
     }
     if(perf)perf.quilt=performance.now()-quiltStart;
     const extraFridge=residentCasSceneIds(game).map(id=>a5WorldMotion(game,id,getActor(game,id))?.special).find(s=>s?.kind==='fridge');

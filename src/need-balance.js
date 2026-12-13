@@ -38,21 +38,25 @@ export const SLEEP_STANDARD_PROFILE=Object.freeze({
   minMinutes:SLEEP_MIN_MINUTES,maxMinutes:SLEEP_MAX_MINUTES,
   recoveryPerMinute:SLEEP_RECOVERY_PER_MINUTE
 });
+export const SLEEP_LUXURY_PROFILE=Object.freeze({
+  minMinutes:300,maxMinutes:360,recoveryPerMinute:.30
+});
+const SLEEP_PROFILES=Object.freeze({standard:SLEEP_STANDARD_PROFILE,premium:SLEEP_PREMIUM_PROFILE,luxury:SLEEP_LUXURY_PROFILE});
+const SLEEP_RATE_FLOORS=new Map([[SLEEP_STANDARD_PROFILE,.068],[SLEEP_PREMIUM_PROFILE,.095],[SLEEP_LUXURY_PROFILE,.12]]);
 export function sleepBedProfile(world,targetInstanceId=null){
   const items=world?.furniture?.instances;
   const bed=Array.isArray(items)?items.find(item=>
     item.instanceId===targetInstanceId&&item.prefabId==='bed'&&
     item.location==='home'):null;
   const product=bed?compatibleFurnitureProduct('bed',bed.itemDefinitionId):null;
-  return product?.sleepQuality==='premium'
-    ?SLEEP_PREMIUM_PROFILE:SLEEP_STANDARD_PROFILE;
+  return Object.hasOwn(SLEEP_PROFILES,product?.sleepQuality)?SLEEP_PROFILES[product.sleepQuality]:SLEEP_STANDARD_PROFILE;
 }
 // GC-03: use a gentle floor for light deficits, but recover a severely
 // depleted resident within the normal bed budget. A legacy/changed-bed
 // action with too little time left may extend only at the original rate cap.
 export function adaptiveSleepRate(profile,energy,elapsed){
   const deficit=Math.max(0,SLEEP_WAKE_ENERGY-energy);
-  const floor=profile===SLEEP_PREMIUM_PROFILE?.095:.068;
+  const floor=SLEEP_RATE_FLOORS.get(profile)??.068;
   const remaining=Math.max(0,profile.maxMinutes-elapsed);
   if(remaining===0)return profile.recoveryPerMinute;
   return Math.min(profile.recoveryPerMinute,Math.max(floor,deficit/remaining));
