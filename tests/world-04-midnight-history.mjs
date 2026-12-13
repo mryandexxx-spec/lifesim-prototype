@@ -30,7 +30,7 @@ function reference(b){
  const layouts=()=>Object.fromEntries(order.map(id=>[id,snapshotIndependentHousehold(roots[id])]));
  assert.deepEqual(layouts(),b.layouts);assert.equal(order.length,3);
  let seq=b.cityState.systems.socialGraph.nextSeq;
- const snapshots={};
+ const snapshots=r.snapshots={};
  for(let round=1;round<=65;round++){
   if(round===2)for(const id of others){
    const [a,z]=Object.keys(b.layouts[id].people);
@@ -40,9 +40,22 @@ function reference(b){
   const events={},intervals={};
   for(const id of order){
    const root=roots[id],start=seq;root.socialGraph.nextSeq=start;
-   const before=root.minutes;events[id]=[];r.referenceTicks++;
-   if(id===hid)events[id]=advanceHouseholdRuntime(root,.3,null,captureNativeEffectOwner(root,topology));
-   else assert.equal(tickIndependentSoloHousehold(root,.3,events[id]),true);
+   const before=root.minutes;events[id]=[];
+   const current=r.inFlight={round,id,start,before,events,intervals};
+   if(round>=63)current.prior=snapshotIndependentHousehold(root);
+   save();r.referenceTicks++;
+   try{
+    if(id===hid)events[id]=advanceHouseholdRuntime(root,.3,null,captureNativeEffectOwner(root,topology));
+    else assert.equal(tickIndependentSoloHousehold(root,.3,events[id]),true);
+   }catch(error){
+    current.error=error.stack;
+    try{current.observed=snapshotIndependentHousehold(root);}catch(e){current.snapshotError=e.message;}
+    try{save();}catch(e){current.saveError=e.message;}
+    throw error;
+   }
+   current.after=root.minutes;current.counter=root.socialGraph.nextSeq;
+   if(round>=63)current.observed=snapshotIndependentHousehold(root);
+   save();
    assert.equal(root.minutes,before+.3);seq=root.socialGraph.nextSeq;
    intervals[id]={start,end:seq,retainedNewSequences:seq===start?[]:[start]};
   }
@@ -50,6 +63,7 @@ function reference(b){
   const row={round,minutes,events,intervals,seq,hashes:{},sessions:{}};
   r.history.push(row);
   if(round>=63)snapshots[round]=after;
+  save();
   for(const id of order){
    const l=after[id];row.hashes[id]=hash(l);
    assert.equal(l.clock.minutes,minutes);
@@ -68,6 +82,7 @@ function reference(b){
    }
   }
   assert.equal(Math.floor(minutes/1440),round<64?0:1);assert.equal(seq,round<64?100:102);
+  delete r.inFlight;row.accepted=true;save();
  }
  return snapshots;
 }
@@ -81,7 +96,7 @@ test('WORLD-04 two already running talks settle at midnight and stay settled aft
   assert.equal(b.cityState.clock.minutes,1421);assert.equal(b.cityState.systems.socialGraph.nextSeq,100);
   assert.equal(b.session.retire(),true);
   r.input={source:b.source,selected:b.selected,predecessor:b.predecessor,layouts:b.layouts};save();
-  const snapshots=reference(b);r.snapshots=snapshots;save();
+  const snapshots=reference(b);save();
   assert.equal(r.referenceTicks,195);assert.equal(r.commands.length,2);
   const pre=ok(projectCityOwnerLayouts(b.selected,JSON.stringify(b.cityState),snapshots[63],topology));
   assert.deepEqual(pre.layouts,snapshots[63]);r.pre=pre;save();
@@ -117,6 +132,6 @@ test('WORLD-04 two already running talks settle at midnight and stay settled aft
    assert.ok(session.retire());session=null;
   }
   assert.equal(r.windows.length,1);r.result='DAY_SETTLED';save();
- }catch(e){r.failure=e.stack;save();throw e;}
+ }catch(e){r.failure=e.stack;try{save();}catch{}throw e;}
  finally{session?.retire();}
 });
