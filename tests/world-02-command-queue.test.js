@@ -207,6 +207,13 @@ test('busy invitation uses the actual bound checkpoint before allowing the next 
  const host={expire(id,task){return reopened.editQueue(r,cmd('remove-pending',id,task.seq)).ok;}};
  f.arm('quota');assert.equal(stepPartnerWaits(r,host),false);
  assert.equal(f.writes(),1);assert.deepEqual(r.actionQueues,current);assert.equal(f.map.get('bound'),bytes);
+ // The public tick must forward the save owner's expiry decision into the
+ // shared phase generator. A refused write stops before the clock yield.
+ const before=copy(r),events=[];
+ f.arm('quota');
+ assert.equal(tickIndependentSoloHousehold(r,.3,events,undefined,host),null);
+ assert.equal(f.writes(),1);assert.deepEqual(events,[]);
+ assert.deepEqual(copy(r),before);assert.equal(f.map.get('bound'),bytes);
  f.arm('none');assert.ok(stepPartnerWaits(r,host));assert.equal(f.writes(),1);
  assert.deepEqual(r.actionQueues.byResident.alex,[follow]);
  assert.equal(f.map.get('source'),f.source);
