@@ -1,3 +1,4 @@
+import {BED_BEDDING_PROVENANCE} from '../src/bed-bedding-fit.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync,existsSync} from 'node:fs';
@@ -14,11 +15,11 @@ const manifest=JSON.parse(readFileSync(new URL('../assets/furniture/meshy-room-v
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const original=newFurnitureWorld();
 
-test('13 real V3 GLB are exact, independently-identified SKU/fixture models, no new products',()=>{
+test('13 real V3 GLB are exact, independently-identified SKU/fixture models, preserve existing products',()=>{
   assert.equal(MESHY_ROOM_V3_ENTRIES.length,13);
   assert.equal(MESHY_ROOM_V3_SKUS.length,13);
   assert.equal(new Set(MESHY_ROOM_V3_SKUS).size,13);
-  assert.equal(FURNITURE_PRODUCTS.length,82,'existing catalog prices/stock unchanged');
+  assert.equal(FURNITURE_PRODUCTS.length,83,'existing catalog plus Aurora');
   assert.equal(original.instances.length,10);
   assert.equal(manifest.records.length,13);
   const manifestIds=new Set(manifest.records.map(x=>x.sku));
@@ -131,7 +132,9 @@ test('Store artwork is generated from identical 13 GLBs; existing scene and acti
   assert.doesNotMatch(game,/meshyFurniture\.useProcedural\s*\(/);
   assert.match(game,/meshyFurniture\.setBedCover\(node,slot/);
   const visual=readFileSync(new URL('../src/meshy-furniture-visual.js',import.meta.url),'utf8');
-  assert.match(visual,/bed\.canopy/);
+  assert.match(visual,/BED_BEDDING_PROVENANCE/);
+  assert.ok(BED_BEDDING_PROVENANCE['bed.canopy']);
+  assert.ok(BED_BEDDING_PROVENANCE['bed.platform']);
   const pages=readFileSync(new URL('../.github/workflows/pages.yml',import.meta.url),'utf8');
   assert.match(pages,/cp src\/meshy-room-v3-data\.js site\/src/);
   assert.match(pages,/cp assets\/furniture\/meshy-room-v3\/\*\.glb site\/assets\/furniture\/meshy-room-v3\//);

@@ -65,6 +65,13 @@ const schemes={
     parts:[b('wide lower platform',0,.18,0,2.43,.24,2.58,p.walnut),
       b('plank headboard',0,.99,-1.20,2.44,.82,.11,p.oak),
       ...[-.9,-.45,0,.45,.9].map(x=>b('headboard slat '+x,x,1.10,-1.135,.09,.53,.04,p.birch))]},
+  // Load/error fallback only; admitted Aurora GLB owns its visible presentation.
+  // Keep the native mattress and both slot-specific quilts/pillows intact.
+  'bed.aurora':{hideBase:['bed frame','bed headboard'],
+    parts:[b('upholstered base',0,.22,0,2.38,.22,2.46,'#293b51'),
+      b('recessed plinth',0,.07,0,2.12,.14,2.22,'#202834'),
+      b('upholstered headboard',0,.84,-1.16,2.40,1.08,.17,'#35475d'),
+      b('warm headboard accent',0,1.29,-1.055,2.16,.025,.025,'#c79b61')]},
   'bed.canopy':{
     parts:[...[-1.10,1.10].flatMap(x=>[-1.14,1.14].map(z=>
       b('canopy post '+x+','+z,x,1.25,z,.10,2.50,.10,p.walnut))),
