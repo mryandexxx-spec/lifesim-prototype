@@ -1,0 +1,55 @@
+{
+  "provenance": {
+    "kind": "PUBLIC_NATIVE_COVERAGE_METADATA_ONLY",
+    "code": "0fb98c0331f491ff2b5bf6176806dc16e7c56ac8",
+    "artifactSha256": "c51bea015917c18a45358eaf3e6832cb2b24dc8a47be88eec950d8af8ba37d14",
+    "field": "samples[0].phaseCounts"
+  },
+  "targets": [
+    {
+      "file": "src/sports-league.js",
+      "name": "advanceSportsWorld",
+      "sourceSha256": "c1ba38825f65ae57dc4e93c92f07dbeb7dd5ae2e76e10b2f4fb28c897ca916d5",
+      "entry": {
+        "startOffset": 5780,
+        "endOffset": 7290
+      }
+    },
+    {
+      "file": "src/household-clock.js",
+      "name": "settleHouseholdSportsTime",
+      "sourceSha256": "361a40b8dbe5813749fc4735c504135e40bfd6c117c72536486c87e554929770",
+      "entry": {
+        "startOffset": 2389,
+        "endOffset": 2582
+      }
+    },
+    {
+      "file": "src/resident-activity-runtime.js",
+      "name": "tickIndependentSoloHousehold",
+      "sourceSha256": "cb6e31d8e4b024e53aadaf84297bb36af529cdbfa08525b031f61858031bfb23",
+      "entry": {
+        "startOffset": 105772,
+        "endOffset": 106428
+      }
+    },
+    {
+      "file": "src/resident-activity-runtime.js",
+      "name": "tickDetachedCompactOrdinarySocialAtClock",
+      "sourceSha256": "cb6e31d8e4b024e53aadaf84297bb36af529cdbfa08525b031f61858031bfb23",
+      "entry": {
+        "startOffset": 108852,
+        "endOffset": 109466
+      }
+    },
+    {
+      "file": "src/resident-activity-runtime.js",
+      "name": "runDetachedCompactPhases",
+      "sourceSha256": "cb6e31d8e4b024e53aadaf84297bb36af529cdbfa08525b031f61858031bfb23",
+      "entry": {
+        "startOffset": 111063,
+        "endOffset": 111899
+      }
+    }
+  ]
+}
