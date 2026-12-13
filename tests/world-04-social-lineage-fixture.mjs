@@ -37,7 +37,7 @@ export async function initialLineageSource(t){
 export async function citySocialLineageFixture(t,{originCounter=1,startMinutes=480}={},progress=null){
  // Test-only fresh initial clock, before native normalization or profiles.
  // No played-save clock jump; the default480 recipe remains byte-exact.
- assert.ok(startMinutes===480||startMinutes===1439.9);
+ assert.ok(startMinutes===480||startMinutes===1421||startMinutes===1439.9);
  const seed=copy(newHousehold('2026-11-23'));seed.minutes=startMinutes;
  let root=loadHousehold(seed);
  setHouseholdAutonomy(root,false);

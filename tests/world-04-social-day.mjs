@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Session} from 'node:inspector';
+import {observeDayStep} from './world-04-social-day-observer.mjs';
 import {readFileSync,writeFileSync,renameSync} from 'node:fs';
 import {deriveCity3ControlledAccess,projectCity3OrdinarySocialDayRollover} from '../src/city/city3-owner-state.js';
 import {restoreIndependentCheckpointBytes} from '../src/independent-migration-stage.js';
@@ -58,30 +58,6 @@ function reference(){
  }
  return {roots,step,layouts};
 }
-async function measure(fn){
- const profiler=new Session();
- const send=(name,params={})=>new Promise((resolve,reject)=>profiler.post(name,params,(e,x)=>e?reject(e):resolve(x)));
- const row={observed:[]};r.windows.push(row);
- profiler.connect();
- try{
-  await send('Profiler.enable');await send('Profiler.startPreciseCoverage',{callCount:true,detailed:true});
-  row.value=fn();row.coverage=await send('Profiler.takePreciseCoverage');await send('Profiler.stopPreciseCoverage');
-  await send('Profiler.disable');save();
-  const targets=JSON.parse(read('phase-targets')).rollover;
-  const counts={advanceSportsWorld:1,settleHouseholdSportsTime:1,tickIndependentSoloHousehold:1,
-   tickDetachedCompactOrdinarySocialDayRolloverAtClock:2,runDetachedCompactPhases:2};
-  assert.deepEqual(targets.map(t=>t.name),Object.keys(counts));
-  for(const t of targets){
-   const url=new URL('../'+t.file,import.meta.url);
-   assert.equal(hash(readFileSync(url,'utf8')),t.sourceSha256);
-   const scripts=row.coverage.result.filter(s=>s.url===url.href);assert.equal(scripts.length,1);
-   const entries=scripts[0].functions.filter(f=>f.functionName===t.name);assert.equal(entries.length,1,t.name);
-   const entry=entries[0].ranges[0];row.observed.push({name:t.name,entry});save();
-   assert.deepEqual(entry,{...t.entry,count:counts[t.name]});
-  }
-  return ok(row.value);
- }finally{profiler.disconnect();}
-}
 function compare(summary,gold){
  assert.equal(summary.steps,1);assert.equal(summary.minutes,.3);assert.deepEqual(summary.ownerOrder,ids);
  assert.deepEqual(summary.eventCounts,Object.fromEntries(ids.map(id=>[id,gold.events[id].length])));
@@ -131,7 +107,7 @@ async function queued(t,ref){
   assert.equal(s.discardSocialStep(gone.preview),false);
   assert.equal(s.discardSocialDayRollover(gone.preview),true);
   reject(s.commitSocialDayRollover(gone.preview),'invalid-city3-command-preview');
-  const gold=ref.step(),p=await measure(()=>s.prepareSocialDayRollover(old));
+  const gold=ref.step(),p=await observeDayStep(()=>s.prepareSocialDayRollover(old),r,save);
   compare(p.summary,gold);assert.deepEqual(gone.summary,p.summary);
   reject(s.commitSocialStep(p.preview),'invalid-city3-command-preview');
   assert.equal(s.state,old);assert.equal(s.meta,meta);assert.deepEqual(storage.pair(),pair);
@@ -148,7 +124,7 @@ test('WORLD-04 ordinary social day boundary '+bank,async t=>{
   const seal=hash(b),ref=reference();
   if(bank==='midnight'){
    const gold=ref.step(),bytes=JSON.stringify(b.state);
-   const p=await measure(()=>projectCity3OrdinarySocialDayRollover(b.selected,bytes,topology));
+   const p=await observeDayStep(()=>projectCity3OrdinarySocialDayRollover(b.selected,bytes,topology),r,save);
    compare(p.summary,gold);assert.deepEqual(p.layouts,gold.after);assert.deepEqual(p.eventsByOwner,gold.events);
    assert.equal(p.state.clock.minutes,1439.9+.3);assert.equal(p.state.systems.socialGraph.nextSeq,100);
    assert.deepEqual(JSON.parse(p.bytes),p.state);
