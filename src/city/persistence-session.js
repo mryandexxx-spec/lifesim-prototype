@@ -9,7 +9,7 @@ import {spatialContext} from './spatial-context.js';
 import {loadHousehold,newHousehold} from '../household.js';
 import {inspectV1Save} from '../qsk-09-save-safety.js';
 import {createCityBinding,createCityLegacyIntake,parseCityEnvelope,encodeCityEnvelope,readCitySourceFence,nativeRecoveryMaterial,upgradeCityEnvelopeForTravel} from './persisted-state.js';
-import {prepareCity3CompactDraftJoinEnvelope,prepareCity3InitialEnvelope,parseCity3InitialEnvelope,parseCity3Envelope,prepareCity3CurrentEnvelope,prepareCity3DraftResidenceEnvelope,prepareCity3CompactCareStep,prepareCity3CareerStep,prepareCity3CareerDayRollover,prepareCity3CompactCareDayRolloverStep,prepareCity3CompactCareBatch,CITY3_CARE_BATCH_STEPS} from './city3-envelope.js';
+import {prepareCity3SocialEnqueue,prepareCity3SocialCancel,prepareCity3SocialStep,prepareCity3CompactDraftJoinEnvelope,prepareCity3InitialEnvelope,parseCity3InitialEnvelope,parseCity3Envelope,prepareCity3CurrentEnvelope,prepareCity3DraftResidenceEnvelope,prepareCity3CompactCareStep,prepareCity3CareerStep,prepareCity3CareerDayRollover,prepareCity3CompactCareDayRolloverStep,prepareCity3CompactCareBatch,CITY3_CARE_BATCH_STEPS} from './city3-envelope.js';
 import {projectCityOwnerLayouts,deriveCity3ControlledAccess} from './city3-owner-state.js';
 import {previewNativeDestination} from './spatial-runtime.js';
 import {catalogSnapshot} from './catalog.js';
@@ -482,6 +482,33 @@ export function openCity3StorageSession(storage,{sourceKey,key,lease,...options}
      return {ok:true,writeState:'confirmed',changed:result.changed,summary:made.summary};
     }finally{slot.busy=false;}
    }
+  function prepareSocialOperation(expectedState,kind,command,count){
+   if(slot.busy)return fail('city3-session-busy',{writeState:'not-attempted'});
+   const refuse=reason=>fail(reason,{writeState:'not-attempted'});
+   slot.busy=true;
+   try{
+    const fresh=checkPair();if(!fresh.ok)return fresh;
+    const step=kind==='social-step';
+    if(count!==(step?1:2))return refuse('city3-social-request');
+    if(expectedState!==current.envelope.state)return refuse('stale-city3-state');
+    const made=step?prepareCity3SocialStep(outer,topology,topology.currentCatalog):
+     (kind==='social-enqueue'?prepareCity3SocialEnqueue:prepareCity3SocialCancel)(outer,command,topology,topology.currentCatalog);
+    const still=checkPair();if(!still.ok)return still;
+    if(!made.ok)return {...made,writeState:'not-attempted'};
+    const summary=made.summary;
+    if(made.parsed.source!==source)return refuse('city3-social-inverse');
+    if(!made.changed){
+     if(!step||!expectedState.clock.paused||made.bytes!==outer||summary.steps!==0||!equal(made.parsed.layouts,current.layouts))
+      return refuse('city3-social-inverse');
+     return Object.freeze({ok:true,changed:false,preview:null,writeState:'not-attempted',summary});
+    }
+    if(summary.steps!==(step?1:0)||made.bytes===outer)return refuse('city3-social-inverse');
+    const preview=token();
+    previews.set(preview,{kind,previous:outer,state:expectedState,bytes:made.bytes,layouts:made.parsed.layouts,summary});
+    return Object.freeze({ok:true,changed:true,preview,summary});
+   }catch{return refuse('city3-social-unqualified');}
+   finally{slot.busy=false;}
+  }
   function prepareCareOperation(expectedState,kind,argCount){
     if(slot.busy)return fail('city3-session-busy',{writeState:'not-attempted'});
     slot.busy=true;
@@ -559,6 +586,30 @@ export function openCity3StorageSession(storage,{sourceKey,key,lease,...options}
      return {ok:true,request:copy(route.request),routes:copy(route.routes)};
     }catch{return fail('city3-access-unqualified');}
     finally{slot.busy=false;}
+   },
+   prepareSocialEnqueue(state,command){return prepareSocialOperation(state,'social-enqueue',command,arguments.length);},
+   discardSocialEnqueue(preview){
+    return !slot.busy&&arguments.length===1&&previews.get(preview)?.kind==='social-enqueue'&&previews.delete(preview);
+   },
+   commitSocialEnqueue(preview){
+    if(arguments.length!==1)return fail('city3-social-request',{writeState:'not-attempted'});
+    return commitPreview(preview,'social-enqueue');
+   },
+   prepareSocialCancel(state,command){return prepareSocialOperation(state,'social-cancel',command,arguments.length);},
+   discardSocialCancel(preview){
+    return !slot.busy&&arguments.length===1&&previews.get(preview)?.kind==='social-cancel'&&previews.delete(preview);
+   },
+   commitSocialCancel(preview){
+    if(arguments.length!==1)return fail('city3-social-request',{writeState:'not-attempted'});
+    return commitPreview(preview,'social-cancel');
+   },
+   prepareSocialStep(state){return prepareSocialOperation(state,'social-step',undefined,arguments.length);},
+   discardSocialStep(preview){
+    return !slot.busy&&arguments.length===1&&previews.get(preview)?.kind==='social-step'&&previews.delete(preview);
+   },
+   commitSocialStep(preview){
+    if(arguments.length!==1)return fail('city3-social-request',{writeState:'not-attempted'});
+    return commitPreview(preview,'social-step');
    },
    /** B2c.10: bounded same-key care step from the exact selected image.
     * This is an opt-in qualification session, not an installed timer.

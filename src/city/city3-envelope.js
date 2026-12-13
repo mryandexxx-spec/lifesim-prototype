@@ -5,7 +5,7 @@
  * Only the separate guarded migration factory may authorize storage writes.
  */
 import {parseCityEnvelope,readCitySourceFence} from './persisted-state.js';
-import {projectCity3CompactDraftJoin,prepareCityOwnerMigration,verifyCityOwnerMigration,restoreCityOwnerState,projectCity3DraftResidence,projectCity3CompactCareStep,projectCity3CareerStep,projectCity3CareerDayRollover,projectCity3CompactCareDayRolloverStep,beginCity3CompactCareSequence,CITY3_CARE_BATCH_STEPS} from './city3-owner-state.js';
+import {projectCity3OrdinarySocialStep,projectCity3OrdinarySocialCommand,projectCity3CompactDraftJoin,prepareCityOwnerMigration,verifyCityOwnerMigration,restoreCityOwnerState,projectCity3DraftResidence,projectCity3CompactCareStep,projectCity3CareerStep,projectCity3CareerDayRollover,projectCity3CompactCareDayRolloverStep,beginCity3CompactCareSequence,CITY3_CARE_BATCH_STEPS} from './city3-owner-state.js';
 import {catalogSnapshot} from './catalog.js';
 import {ownedEffectKey} from './effect-address.js';
 
@@ -328,6 +328,32 @@ function prepareCity3CareerStepImpl(previousBytes,topology,catalog,rollover){
   const next=encodeCheckedCurrentContinuation(previousBytes,previous,built,topology,catalog);
   need(next.changed,'city3-career-step-unchanged');
   same(next.parsed.layouts,built.layouts,'city3-career-step-native-inverse');
+  return Object.freeze({...next,summary:built.summary});
+ });
+}
+
+export function prepareCity3SocialEnqueue(bytes,command,topology,catalog=topology?.catalog){
+ return prepareSocialContinuation(bytes,topology,catalog,'enqueue',command);
+}
+export function prepareCity3SocialCancel(bytes,command,topology,catalog=topology?.catalog){
+ return prepareSocialContinuation(bytes,topology,catalog,'cancel',command);
+}
+export function prepareCity3SocialStep(bytes,topology,catalog=topology?.catalog){
+ return prepareSocialContinuation(bytes,topology,catalog,'step');
+}
+function prepareSocialContinuation(bytes,topology,catalog,kind,command){
+ return guarded(()=>{
+  const previous=readAny(bytes,topology,catalog),old=previous.envelope,stateBytes=JSON.stringify(old.state);
+  const built=kind==='step'?projectCity3OrdinarySocialStep(old.recovery.bytes,stateBytes,topology,catalog):
+   projectCity3OrdinarySocialCommand(old.recovery.bytes,stateBytes,topology,kind,command,catalog);
+  if(!built.ok)return built;
+  if(kind==='step'&&old.state.clock.paused){
+   need(built.summary.steps===0&&built.bytes===stateBytes,'city3-social-paused-inverse');
+   same(built.layouts,previous.layouts,'city3-social-paused-inverse');
+   return Object.freeze({ok:true,changed:false,bytes,parsed:previous,summary:built.summary});
+  }
+  const next=encodeCheckedCurrentContinuation(bytes,previous,built,topology,catalog);
+  need(next.changed,'city3-social-unchanged');
   return Object.freeze({...next,summary:built.summary});
  });
 }

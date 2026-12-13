@@ -13,7 +13,7 @@ import {indexPopulationIdentities} from '../population-directory.js';
 import {MAX_PEOPLE,MAX_PAIRS,restoreSocialGraph} from '../social-graph.js';
 import {archivedResidentIds,deletedResidentIds} from '../resident-history-ids.js';
 import {assertNativeSocialOriginFloor} from './social-lineage.js';
-import {prepareCompactDraftJoinLayout,prepareCompactDraftResidenceLayout,qualifyCompactLocalAction,restoreIndependentCheckpointBytes,advanceCompactOrdinarySocialAtCityClock,advanceCompactCareOwnerAtCityClock,advanceCompactCareerOwnerAtCityClock,advanceCompactCareerOwnerDayRolloverAtCityClock,advanceCompactCareOwnerDayRolloverAtCityClock,beginDetachedCompactCareWorkset} from '../independent-migration-stage.js';
+import {applyCompactOrdinarySocialCommand,prepareCompactDraftJoinLayout,prepareCompactDraftResidenceLayout,qualifyCompactLocalAction,restoreIndependentCheckpointBytes,advanceCompactOrdinarySocialAtCityClock,advanceCompactCareOwnerAtCityClock,advanceCompactCareerOwnerAtCityClock,advanceCompactCareerOwnerDayRolloverAtCityClock,advanceCompactCareOwnerDayRolloverAtCityClock,beginDetachedCompactCareWorkset} from '../independent-migration-stage.js';
 import {compactOrdinarySocialScope} from './ordinary-social-scope.js';
 import {advanceHouseholdRuntime} from '../household.js';
 import {snapshotIndependentHousehold} from '../resident-registry.js';
@@ -408,19 +408,55 @@ function socialAllocationInterval(before,after,seed){
  }
  return {start:seed,end:after.nextSeq,retainedNewSequences:allocated.sort((a,b)=>a-b)};
 }
+function ordinarySocialOwners(sourceBytes,previousStateBytes,topology,catalog){
+  need(catalog===topology?.catalog,'city3-social-step-catalog');
+  const parsed=selected(sourceBytes,topology),previous=checkState(decode(previousStateBytes),parsed,catalog,topology);
+  oneOriginSocialPredecessor(previous,parsed);
+  const old=previous.state,hid=old.control.householdId,others=sorted(Object.keys(old.households).filter(id=>id!==hid));
+  const layout=previous.layouts[hid];
+  need(others.length===2&&controlledOrdinarySocialHost(layout,topology.mapping.lotId)&&others.every(id=>compactOrdinarySocialScope(previous.layouts[id])),
+   'city3-social-step-scope');
+  return {parsed,previous,old,hid,others,layout};
+}
+function readSocialCommand(kind,value){
+ const keys=kind==='enqueue'?['householdId','initiator','partner','actionId']:['householdId','residentId'];
+ const reason='city3-social-command-request';
+ need((kind==='enqueue'||kind==='cancel')&&record(value),reason);
+ const fields=Object.getOwnPropertyDescriptors(value);
+ need(Reflect.ownKeys(fields).length===keys.length,reason);
+ const command={};
+ for(const k of keys){
+  const d=fields[k];
+  need(own(fields,k)&&d.enumerable&&own(d,'value')&&typeof d.value==='string',reason);
+  command[k]=d.value;
+ }
+ return command;
+}
+export function projectCity3OrdinarySocialCommand(sourceBytes,previousStateBytes,topology,kind,value,catalog=topology?.catalog){
+ return guarded(()=>{
+  const cmd=readSocialCommand(kind,value),id=cmd.householdId;
+  const {parsed,previous,old,others}=ordinarySocialOwners(sourceBytes,previousStateBytes,topology,catalog);
+  need(!old.clock.paused&&others.includes(id),'city3-social-command-scope');
+  const raw=JSON.stringify({kind:'mob-independent-checkpoint',schema:1,layout:previous.layouts[id]});
+  const native=applyCompactOrdinarySocialCommand(raw,{topology,address:addressOf(old,id)},kind,
+   kind==='enqueue'?cmd.initiator:cmd.residentId,cmd.partner,cmd.actionId);
+  if(!native.ok)return freeze({ok:false,reason:native.reason,nativeFailure:native,householdId:id});
+  const layouts={...previous.layouts,[id]:native.layout};
+  const made=projectCheckedOwnerLayouts(parsed,previous,layouts,topology,catalog);
+  same(made.layouts,layouts,'city3-social-command-inverse');
+  same(made.state.systems.socialGraph,old.systems.socialGraph,'city3-social-command-graph');
+  return freeze({ok:true,state:made.state,bytes:JSON.stringify(made.state),layouts:made.layouts,
+   summary:{qualificationOnly:true,steps:0,minutes:0,kind,householdId:id,task:native.task}});
+ });
+}
 /** One pure detached all-owner ordinary phase. Inputs are structural data,
  * not write authority. The actual selected session must invoke this itself
  * and mint its own private preview; callers cannot submit this result. */
 export function projectCity3OrdinarySocialStep(sourceBytes,previousStateBytes,topology,catalog=topology?.catalog){
  let phase=null;
  const result=guarded(()=>{
-  need(catalog===topology?.catalog,'city3-social-step-catalog');
-  const parsed=selected(sourceBytes,topology),previous=checkState(decode(previousStateBytes),parsed,catalog,topology);
-  oneOriginSocialPredecessor(previous,parsed);
-  const old=previous.state,hid=old.control.householdId,others=sorted(Object.keys(old.households).filter(id=>id!==hid));
-  const after=old.clock.minutes+.3,layout=previous.layouts[hid];
-  need(others.length===2&&controlledOrdinarySocialHost(layout,topology.mapping.lotId)&&others.every(id=>compactOrdinarySocialScope(previous.layouts[id])),
-   'city3-social-step-scope');
+  const {parsed,previous,old,hid,others,layout}=ordinarySocialOwners(sourceBytes,previousStateBytes,topology,catalog);
+  const after=old.clock.minutes+.3;
   if(old.clock.paused)return freeze({ok:true,state:previous.state,bytes:previousStateBytes,layouts:previous.layouts,
    eventsByOwner:Object.fromEntries([hid,...others].map(id=>[id,[]])),
    summary:{qualificationOnly:true,steps:0,minutes:0,ownerOrder:[hid,...others],allocationIntervals:{}}});

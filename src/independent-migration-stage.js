@@ -834,6 +834,43 @@ export function beginCompactSocialQualification(raw,{topology,address,maximumSte
  }catch(e){return fail(/^checkpoint-/.test(e?.message??'')?e.message:'checkpoint-compact-social-unqualified');}
 }
 
+/** Detached native command only. No clock, graph allocation or storage authority. */
+export function applyCompactOrdinarySocialCommand(raw,{topology,address},kind,actor,partner,actionId){
+ let root=null,geometry=null,prior=null,observed=null;
+ try{
+  const read=readCompactOwnerCheckpoint(raw,{topology,address});if(!read.ok)return read;
+  root=read.root;geometry=read.geometry;prior=read.proof.layout;
+  const ids=Object.keys(prior.people),expected=copy(prior),q=expected.shared.actionQueues;
+  assert(compactOrdinarySocialScope(prior)&&!prior.clock.paused&&ids.includes(actor),'checkpoint-compact-social-command');
+  let task=null;
+  if(kind==='enqueue'){
+   assert(ids.includes(partner)&&actor!==partner&&['talk','argue'].includes(actionId)&&
+    !root.additionalSocial&&compactQueuesEmpty(root.actionQueues),'checkpoint-compact-social-command');
+   task=queueAddressedSocial(root,actor,partner,actionId);
+   assert(task,'checkpoint-compact-social-command');
+   nativeEqual(task,{seq:q.nextSeq++,type:'social',targetId:partner,actionId},'compact-social-task');
+   q.byResident[actor].push(copy(task));
+  }else{
+   assert(kind==='cancel'&&partner===undefined&&actionId===undefined&&
+    [root.additionalSocial?.initiator,root.additionalSocial?.partner].includes(actor)&&
+    cancelAddressedSocial(root,actor)===true,'checkpoint-compact-social-no-session');
+   expected.shared.additionalSocial=null;
+  }
+  observed=snapshotIndependentHousehold(root);
+  nativeEqual(observed,expected,'compact-social-command-effects');
+  assert(compactOrdinarySocialScope(observed)&&compactNativeLotView(geometry,root.world),'checkpoint-compact-social-output-scope');
+  nativeEqual(prior.shared.world,root.world,'compact-social-fixed-world');
+  assert(JSON.stringify({kind:CHECKPOINT_KIND,schema:1,layout:observed}).length<=LIMIT,'checkpoint-size');
+  const layout=snapshotIndependentHousehold(restoreNativeCheckpoint(observed,null,null,null,root.world));
+  nativeEqual(observed,layout,'compact-social-command-inverse');
+  return freezeCheckpointLayout({ok:true,layout,task:task?copy(task):null});
+ }catch(e){
+  if(root&&!observed)try{observed=snapshotIndependentHousehold(root);}catch{}
+  return freezeCheckpointLayout({ok:false,reason:e?.message?.startsWith('checkpoint-')?e.message:'checkpoint-compact-social-command',
+   nativeReason:e?.message??null,prior,observed});
+ }finally{root=null;geometry=null;}
+}
+
 /** One detached ordinary social phase at a caller-derived common clock and
  * league. Pure native transport, not a selected predecessor or write token.
  * All personal/shared fields still pass the full native inverse. */
