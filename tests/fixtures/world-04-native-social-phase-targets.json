@@ -1,9 +1,14 @@
 {
   "provenance": {
-    "kind": "PUBLIC_NATIVE_COVERAGE_METADATA_ONLY",
-    "code": "0fb98c0331f491ff2b5bf6176806dc16e7c56ac8",
-    "artifactSha256": "c51bea015917c18a45358eaf3e6832cb2b24dc8a47be88eec950d8af8ba37d14",
-    "field": "samples[0].phaseCounts"
+    "kind": "STATIC_DECLARATION_RANGES_FOR_PRECISE_COVERAGE",
+    "code": "88c15815",
+    "units": "UTF-16, end exclusive",
+    "previousPositiveMetadata": {
+      "kind": "PUBLIC_NATIVE_COVERAGE_METADATA_ONLY",
+      "code": "0fb98c0331f491ff2b5bf6176806dc16e7c56ac8",
+      "artifactSha256": "c51bea015917c18a45358eaf3e6832cb2b24dc8a47be88eec950d8af8ba37d14",
+      "field": "samples[0].phaseCounts"
+    }
   },
   "targets": [
     {
@@ -27,28 +32,28 @@
     {
       "file": "src/resident-activity-runtime.js",
       "name": "tickIndependentSoloHousehold",
-      "sourceSha256": "cb6e31d8e4b024e53aadaf84297bb36af529cdbfa08525b031f61858031bfb23",
+      "sourceSha256": "f150888866f5856340d1b8f10f9021459b990b9dd9fac1412107843fca7f818b",
       "entry": {
-        "startOffset": 105772,
-        "endOffset": 106428
+        "startOffset": 105802,
+        "endOffset": 106487
       }
     },
     {
       "file": "src/resident-activity-runtime.js",
       "name": "tickDetachedCompactOrdinarySocialAtClock",
-      "sourceSha256": "cb6e31d8e4b024e53aadaf84297bb36af529cdbfa08525b031f61858031bfb23",
+      "sourceSha256": "f150888866f5856340d1b8f10f9021459b990b9dd9fac1412107843fca7f818b",
       "entry": {
-        "startOffset": 108852,
-        "endOffset": 109466
+        "startOffset": 108911,
+        "endOffset": 109525
       }
     },
     {
       "file": "src/resident-activity-runtime.js",
       "name": "runDetachedCompactPhases",
-      "sourceSha256": "cb6e31d8e4b024e53aadaf84297bb36af529cdbfa08525b031f61858031bfb23",
+      "sourceSha256": "f150888866f5856340d1b8f10f9021459b990b9dd9fac1412107843fca7f818b",
       "entry": {
-        "startOffset": 111063,
-        "endOffset": 111899
+        "startOffset": 111122,
+        "endOffset": 111958
       }
     }
   ]
