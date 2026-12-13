@@ -1,7 +1,7 @@
 {
   "provenance": {
     "kind": "STATIC_DECLARATION_RANGES_FOR_PRECISE_COVERAGE",
-    "code": "88c15815",
+    "code": "6a9bd61c",
     "units": "UTF-16, end exclusive",
     "previousPositiveMetadata": {
       "kind": "PUBLIC_NATIVE_COVERAGE_METADATA_ONLY",
@@ -32,7 +32,7 @@
     {
       "file": "src/resident-activity-runtime.js",
       "name": "tickIndependentSoloHousehold",
-      "sourceSha256": "f150888866f5856340d1b8f10f9021459b990b9dd9fac1412107843fca7f818b",
+      "sourceSha256": "7dfb230490d4ab56127beeafac84ccf4d428500172e1901f5a3d0482e22c5130",
       "entry": {
         "startOffset": 105802,
         "endOffset": 106487
@@ -41,19 +41,66 @@
     {
       "file": "src/resident-activity-runtime.js",
       "name": "tickDetachedCompactOrdinarySocialAtClock",
-      "sourceSha256": "f150888866f5856340d1b8f10f9021459b990b9dd9fac1412107843fca7f818b",
+      "sourceSha256": "7dfb230490d4ab56127beeafac84ccf4d428500172e1901f5a3d0482e22c5130",
       "entry": {
         "startOffset": 108911,
-        "endOffset": 109525
+        "endOffset": 109082
       }
     },
     {
       "file": "src/resident-activity-runtime.js",
       "name": "runDetachedCompactPhases",
-      "sourceSha256": "f150888866f5856340d1b8f10f9021459b990b9dd9fac1412107843fca7f818b",
+      "sourceSha256": "7dfb230490d4ab56127beeafac84ccf4d428500172e1901f5a3d0482e22c5130",
       "entry": {
-        "startOffset": 111122,
-        "endOffset": 111958
+        "startOffset": 111484,
+        "endOffset": 112320
+      }
+    }
+  ],
+  "rollover": [
+    {
+      "file": "src/sports-league.js",
+      "name": "advanceSportsWorld",
+      "sourceSha256": "c1ba38825f65ae57dc4e93c92f07dbeb7dd5ae2e76e10b2f4fb28c897ca916d5",
+      "entry": {
+        "startOffset": 5780,
+        "endOffset": 7290
+      }
+    },
+    {
+      "file": "src/household-clock.js",
+      "name": "settleHouseholdSportsTime",
+      "sourceSha256": "361a40b8dbe5813749fc4735c504135e40bfd6c117c72536486c87e554929770",
+      "entry": {
+        "startOffset": 2389,
+        "endOffset": 2582
+      }
+    },
+    {
+      "file": "src/resident-activity-runtime.js",
+      "name": "tickIndependentSoloHousehold",
+      "sourceSha256": "7dfb230490d4ab56127beeafac84ccf4d428500172e1901f5a3d0482e22c5130",
+      "entry": {
+        "startOffset": 105802,
+        "endOffset": 106487
+      }
+    },
+    {
+      "file": "src/resident-activity-runtime.js",
+      "name": "tickDetachedCompactOrdinarySocialDayRolloverAtClock",
+      "sourceSha256": "7dfb230490d4ab56127beeafac84ccf4d428500172e1901f5a3d0482e22c5130",
+      "entry": {
+        "startOffset": 109090,
+        "endOffset": 109271
+      }
+    },
+    {
+      "file": "src/resident-activity-runtime.js",
+      "name": "runDetachedCompactPhases",
+      "sourceSha256": "7dfb230490d4ab56127beeafac84ccf4d428500172e1901f5a3d0482e22c5130",
+      "entry": {
+        "startOffset": 111484,
+        "endOffset": 112320
       }
     }
   ]

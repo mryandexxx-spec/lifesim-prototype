@@ -5,10 +5,13 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 const hash=x=>createHash('sha256').update(x).digest('hex');
 const targetText=readFileSync(new URL('./fixtures/world-04-native-social-phase-targets.json',import.meta.url),'utf8');
-const targets=JSON.parse(targetText).targets;
+const packet=JSON.parse(targetText);
 const position=(source,n)=>{const lines=source.slice(0,n).split('\n');return {lineNumber:lines.length-1,columnNumber:lines.at(-1).length};};
 const offset=(source,p)=>source.split('\n').slice(0,p.lineNumber).reduce((n,s)=>n+s.length+1,0)+p.columnNumber;
-export async function beginAggregateZeroObservation(){
+export async function beginAggregateZeroObservation(includeDay=false){
+ const targets=includeDay?[...packet.targets,packet.rollover[3]]:packet.targets;
+ assert.equal(targets.length,includeDay?6:5);
+ if(includeDay)assert.equal(targets[5].name,'tickDetachedCompactOrdinarySocialDayRolloverAtClock');
  const session=new Session(),scripts=new Map(),evidence={node:process.version,v8:process.versions.v8,targetPacketHash:hash(targetText),protocolCalls:[],metadata:[],sources:[],observed:[]};
  let debugging=false,profiling=false,covering=false;
  const post=(method,params={})=>{evidence.protocolCalls.push({method,params});return new Promise((resolve,reject)=>session.post(method,params,(e,r)=>e?reject(e):resolve(r)));};
@@ -48,7 +51,7 @@ export async function beginAggregateZeroObservation(){
    }
   },
   async finish(){
-   assert.equal(evidence.metadata.length,5);assert.equal(evidence.sources.length,3);
+   assert.equal(evidence.metadata.length,targets.length);assert.equal(evidence.sources.length,3);
    evidence.coverage=await post('Profiler.takePreciseCoverage');await post('Profiler.stopPreciseCoverage');covering=false;
    for(const target of targets){
     const url=new URL('../'+target.file,import.meta.url).href,ss=evidence.coverage.result.filter(s=>s.url===url);assert.equal(ss.length,1,url);
