@@ -223,7 +223,8 @@ test('WORLD-04 selected social '+bank,async t=>{
   const writes=report.records.filter(r=>r.label==='storage').flatMap(r=>r.value.writes);
   assert.equal(writes.length,({commands:4,authority:0,faults:2,gates:0,all:6})[bank]);
   assert.ok(writes.every(w=>w.key===BOUND_KEY));
-  assert.deepEqual(writes.map(w=>w.value),report.records.filter(r=>['write','after throw'].includes(r.label)).map(r=>r.value));
+  assert.deepEqual(writes,report.records.filter(r=>['write','after throw'].includes(r.label))
+   .map(r=>r.label==='write'?r.value:{key:BOUND_KEY,value:r.value}));
   report.result='WRITER_'+bank;save();
  }catch(e){report.failure=e.stack;save();throw e;}
 });
