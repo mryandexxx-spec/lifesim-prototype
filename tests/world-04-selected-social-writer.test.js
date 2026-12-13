@@ -16,6 +16,7 @@ const continuation=load('continuation','6319f19892417465dcac1940065779219e0ca8e8
 const [own,other]=base.owners,hid=own.address.householdId,[initiator,partner]=own.ids;
 const invite={householdId:hid,initiator,partner,actionId:'talk'},cancel={householdId:hid,residentId:partner};
 const bank=process.env.WORLD_BANK??'all',path=process.env.WORLD_BANK_REPORT;
+const storageBySession=new WeakMap();
 const report={bank,records:[],opens:0,parses:0,steps:0};
 function save(){
  if(path){writeFileSync(path+'.tmp',JSON.stringify(report));renameSync(path+'.tmp',path);}
@@ -35,7 +36,11 @@ async function open(t,bound=base.predecessor){
  const storage=memory({source:base.source,bound}),grant=await acquireSaveLease(lockProvider(),BOUND_KEY);
  assert.equal(grant.status,'held');const lease=grant.lease;t.after(()=>releaseSaveLease(lease));
  const options={...topology,key:BOUND_KEY,sourceKey:SOURCE_KEY,lease};
- const reopen=()=>{report.opens++;return openCity3StorageSession(storage,options);};
+ const reopen=()=>{
+  report.opens++;const session=openCity3StorageSession(storage,options);
+  if(session.status==='ready')storageBySession.set(session,storage);
+  return session;
+ };
  const audit={initialHash:hash(bound),writes:[]};report.records.push({label:'storage',value:audit});
  storage.afterWrite((key,value)=>{audit.writes.push({key,value});save();});
  const s=reopen();assert.equal(s.status,'ready',s.reason);
@@ -43,10 +48,11 @@ async function open(t,bound=base.predecessor){
  return {storage,options,lease,s,reopen};
 }
 function prepare(s,kind,command){
- const old=s.state;
+ const old=s.state,meta=s.meta,storage=storageBySession.get(s),pair=storage.pair(),calls=storage.calls.length;
  if(kind==='Step')report.steps++;
  const r=ok(record('prepare'+kind,kind==='Step'?s.prepareSocialStep(old):s['prepareSocial'+kind](old,command)));
- assert.ok(r.preview&&r.changed);assert.equal(s.state,old);
+ assert.ok(r.preview&&r.changed);assert.equal(s.state,old);assert.equal(s.meta,meta);
+ assert.deepEqual(storage.pair(),pair);assert.equal(storage.calls.length,calls);
  for(const key of ['bytes','layouts','state','root'])assert.equal(r[key],undefined);
  return r;
 }
@@ -146,6 +152,7 @@ async function faults(t){
  const previous=envelope(continuation.preCompletion.stateBytes);
  const x=await open(t,previous),{storage,s,options}=x,old=s.state,g=s.meta.generation;
  const p=prepare(s,'Step');assert.deepEqual(p.summary,oracle.settlement.summary);
+ assert.equal(storage.calls.length,0);assert.deepEqual(storage.pair(),{source:base.source,bound:previous});
  storage.arm('quota');
  const quota=s.commitSocialStep(p.preview);refused(quota,'quota');assert.equal(quota.writeState,'unchanged');
  assert.equal(s.state,old);assert.equal(s.meta.generation,g);assert.ok(s.verify());
@@ -154,6 +161,7 @@ async function faults(t){
  const expected=cold(attempted);assert.equal(expected.envelope.meta.generation,g+1);
  assert.deepEqual(expected.envelope.state,oracle.settlement.state);assert.deepEqual(expected.layouts,oracle.settlement.layouts);
  refused(s.commitSocialStep(p.preview),'invalid-city3-command-preview');
+ assert.equal(storage.calls.length,1);assert.deepEqual(storage.pair(),{source:base.source,bound:previous});
  storage.arm('after-throw');
  const second=prepare(s,'Step');assert.deepEqual(second.summary,p.summary);
  const failure=s.commitSocialStep(second.preview);refused(failure,'uncertain-write');
@@ -171,9 +179,10 @@ async function faults(t){
  const receipt=ok(recordRecoveryExport(inspection.capture)).receipt;
  const recovery=ok(previewCity3RecoveryRestore(storage,{...options,exportReceipt:receipt,branchId:'bound-0'})).preview;
  refused(commitCity3RecoveryRestore(recovery),'export-confirmation-required');
- storage.clear();
- ok(record('restore',commitCity3RecoveryRestore(recovery,{savedExportConfirmed:true})));
  assert.equal(storage.calls.length,1);assert.equal(storage.pair().bound,attempted);
+ storage.arm();
+ ok(record('restore',commitCity3RecoveryRestore(recovery,{savedExportConfirmed:true})));
+ assert.equal(storage.calls.length,0);assert.equal(storage.pair().bound,attempted);
  const reopened=x.reopen();assert.equal(reopened.status,'ready',reopened.reason);
  assert.deepEqual(reopened.state,oracle.settlement.state);assert.equal(reopened.meta.generation,g+1);
  refused(s.prepareSocialStep(old),'stale-city3-session');
@@ -181,7 +190,7 @@ async function faults(t){
  assert.deepEqual(after.layouts,continuation.settled.layouts);
  assert.deepEqual(after.envelope.state,JSON.parse(continuation.settled.stateBytes));
  assert.equal(after.envelope.state.systems.socialGraph.nextSeq,102);
- assert.equal(storage.calls.length,2);assert.equal(storage.sourceWrites(),0);assert.ok(reopened.retire());
+ assert.equal(storage.calls.length,1);assert.equal(storage.sourceWrites(),0);assert.ok(reopened.retire());
 }
 async function gates(t){
  const invalid=await open(t,envelope(oracle.exhaustedBytes));
@@ -211,6 +220,10 @@ test('WORLD-04 selected social '+bank,async t=>{
  try{
   if(bank==='all'){for(const run of Object.values(groups))await run(t);}
   else{assert.ok(Object.hasOwn(groups,bank));await groups[bank](t);}
+  const writes=report.records.filter(r=>r.label==='storage').flatMap(r=>r.value.writes);
+  assert.equal(writes.length,({commands:4,authority:0,faults:2,gates:0,all:6})[bank]);
+  assert.ok(writes.every(w=>w.key===BOUND_KEY));
+  assert.deepEqual(writes.map(w=>w.value),report.records.filter(r=>['write','after throw'].includes(r.label)).map(r=>r.value));
   report.result='WRITER_'+bank;save();
  }catch(e){report.failure=e.stack;save();throw e;}
 });
