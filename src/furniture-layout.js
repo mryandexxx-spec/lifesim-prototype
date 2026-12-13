@@ -2,7 +2,7 @@
 import {FURNITURE_CATALOG,furnitureProvenance,instanceRect,restoreFurnitureWorld,
   furnitureObstacles,furnitureActionApproach,requiresKitchenStandingFloor} from './furniture-catalog.js';
 import {ACTOR_RADIUS,isWalkable,findPath} from './navigation.js';
-import {BUILD_STEP,constructionWallSegments,starterShellOffset,constructionOpeningEdgeIds} from './construction.js';
+import {BUILD_STEP,isCompactConstruction,constructionWallSegments,starterShellOffset,constructionOpeningEdgeIds} from './construction.js';
 import {BED_SLOTS} from './bed-layout.js';
 import {furniturePoint} from './furniture-transform.js';
 import {musicListeningSpots,chooseMusicListeningSpot} from './music-listening.js';
@@ -47,24 +47,44 @@ const penetrates=(a,b)=>overlapOn(a,b,'X')>epsilon&&overlapOn(a,b,'Z')>epsilon;
 // These are the visible structural faces, even with cutaway walls. On the
 // original unedited north/west runs the continuous baseboard protrudes.
 const starterLines={west:-4.97,east:14.25,north:-4.34,south:4.34};
+// A native compact front gate contains the portal in its middle cell.
+// Keep the full aperture clear at the wall and extend the standing area
+// around every possible crossing point in that cell by one body radius.
+function compactDoorInsets(state,segments){
+  const front=new Map(segments.filter(w=>w.starterSide==='north').map(w=>[w.id,w.i]));
+  const insets=new Map();
+  for(const {type,edgeIds} of state.openings){
+    if(type!=='door'||edgeIds.length!==3||!edgeIds.every(id=>front.has(id)))continue;
+    const [left,middle,right]=[...edgeIds].sort((a,b)=>front.get(a)-front.get(b));
+    if(front.get(left)+1!==front.get(middle)||front.get(middle)+1!==front.get(right))continue;
+    const inset=Math.max(0,BUILD_STEP-ACTOR_RADIUS);
+    insets.set(left,{left:inset});insets.set(right,{right:inset});
+  }
+  return insets;
+}
 function boundary(state){
   const open=constructionOpeningEdgeIds(state,['door','arch']);
   const edited=new Set([...(state?.starterRemoved||[]),...constructionOpeningEdgeIds(state)]
     .filter(id=>id.startsWith('starter:')).map(id=>id.split(':')[1]));
-  const lines=Object.fromEntries(Object.entries(starterLines).map(([side,line])=>
+  const compact=isCompactConstruction(state),segments=constructionWallSegments(state);
+  const insets=compact?compactDoorInsets(state,segments):null;
+  const lines=compact?null:Object.fromEntries(Object.entries(starterLines).map(([side,line])=>
     [side,line+starterShellOffset(state,side)]));
-  const walls=constructionWallSegments(state).map(({id,axis,i,j,starterSide:side})=>{
+  const walls=[];
+  for(const {id,axis,i,j,starterSide:side} of segments){
     const vertical=axis==='v',start=(vertical?j:i)*BUILD_STEP;
-    const at=side?lines[side]:(vertical?i:j)*BUILD_STEP;
+    const at=side&&!compact?lines[side]:(vertical?i:j)*BUILD_STEP;
     const portal=open.has(id);
     // Reserve enough floor for a resident to stand inside a doorway.
     const half=(side ? .08 : .07)+(portal ? ACTOR_RADIUS*2 : 0);
-    const trim=!edited.has(side)&&(side==='north'||side==='west') ? .135 : 0;
+    const trim=!compact&&!edited.has(side)&&(side==='north'||side==='west') ? .135 : 0;
     const min=at-half,max=at+half+trim;
-    return {portal,axis:vertical?'X':'Z',...(vertical
+    const inset=insets?.get(id);
+    if(inset)walls.push({portal,axis:'Z',minZ:at-.08,maxZ:at+.08,minX:start,maxX:start+BUILD_STEP});
+    walls.push({portal,axis:vertical?'X':'Z',...(vertical
       ?{minX:min,maxX:max,minZ:start,maxZ:start+BUILD_STEP}
-      :{minZ:min,maxZ:max,minX:start,maxX:start+BUILD_STEP})};
-  });
+      :{minZ:min,maxZ:max,minX:start+(inset?.left??0),maxX:start+BUILD_STEP-(inset?.right??0)})});
+  }
   return {walls,floors:state?.legacy===false?new Set(state.floorCells):null};
 }
 function onFloor(b,floors){
@@ -116,6 +136,8 @@ export function projectFurniturePose(world,item,raw,grid,previous=null){
 /** Atomic and nonmutating. Busy/queued resources are supplied by the caller. */
 export function proposeFurnitureMove(world,instanceId,pose,options={}){
   const {lockedInstanceIds=[],residents=[],construction=null,outdoors=null}=options;
+  if(construction?.schema===2&&!isCompactConstruction(construction))
+    return {ok:false,reason:'compact-construction-context'};
   const source=world?.furniture?.instances?world.furniture:world;
   if(!source||!Array.isArray(source.instances)||!validPose(pose))
     return {ok:false,reason:'invalid-pose'};
