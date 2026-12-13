@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
 import {createHash} from 'node:crypto';
 import {FURNITURE_PRODUCT_BY_ID} from '../src/furniture-products.js';
 import {sleepBedProfile,adaptiveSleepRate,SLEEP_STANDARD_PROFILE,SLEEP_PREMIUM_PROFILE,SLEEP_LUXURY_PROFILE} from '../src/need-balance.js';
@@ -69,4 +70,30 @@ test('per-part transition is reversible, independently addressable, and folded b
     assert.deepEqual(sleep,bedPartFrame(p,rest,.24));
     for(let i=0;i<=100;i++){const f=bedPartFrame(p,rest,i/100);assert.ok([...f.scale,...f.position].every(Number.isFinite));}
   }
+});
+
+test('live game.js dispatches exact instance and independent slot progress, including CAS exit',()=>{
+  const gameSource=read('src/game.js').toString('utf8');
+  const start=gameSource.indexOf('    const quiltStart=perf?performance.now():0;');
+  const end=gameSource.indexOf('    if(perf)perf.quilt=performance.now()-quiltStart;',start);
+  assert.ok(start>=0&&end>start,'src/game.js native quilt loop');
+  const fragment=gameSource.slice(start,end);
+  const a={id:'a',findByName:()=>null},b={id:'b',findByName:()=>null};
+  const calls=[];
+  const ctx={perf:null,game:{world:{furniture:{instances:[
+    {instanceId:'a',prefabId:'bed',location:'home'},
+    {instanceId:'b',prefabId:'bed',location:'home'},
+    {instanceId:'stored',prefabId:'bed',location:'storage'}
+  ]}}},decorNodes:new Map([['a',a],['b',b]]),HOUSEHOLD_IDS:['alex','mira'],
+    bedVisualTargets:{alex:'a',mira:'a'},bedStates:{alex:{slot:'left',progress:.42},mira:{slot:'right',progress:1}},
+    residentCasSceneIds:()=>['cas1'],casCareFrames:new Map([['cas1',{kind:'bed',targetId:'b',slot:'right',progress:.67,exiting:true,sleepSeconds:10}]]),
+    bedBeddingPose:()=>({depth:.45}),BED_SLOTS:{left:{x:-3.18},right:{x:-2.06}},
+    meshyFurniture:{setCasBedCover:()=>false,setBedCover:()=>true,
+      setBedPresentation:(node,progress)=>calls.push([node.id,{...progress}])},
+    casQuiltHidden:new WeakSet(),performance:{now:()=>1}};
+  runInNewContext('(()=>{'+fragment+'})()',ctx,{timeout:1000});
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)),[['a',{left:.42,right:1}],['b',{left:0,right:.67}]]);
+  calls.length=0;ctx.bedStates.alex.progress=0;
+  runInNewContext('(()=>{'+fragment+'})()',ctx,{timeout:1000});
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)),[['a',{left:0,right:1}],['b',{left:0,right:.67}]]);
 });
