@@ -9,9 +9,12 @@ const packet=JSON.parse(targetText);
 const position=(source,n)=>{const lines=source.slice(0,n).split('\n');return {lineNumber:lines.length-1,columnNumber:lines.at(-1).length};};
 const offset=(source,p)=>source.split('\n').slice(0,p.lineNumber).reduce((n,s)=>n+s.length+1,0)+p.columnNumber;
 export async function beginAggregateZeroObservation(includeDay=false){
- const targets=includeDay?[...packet.targets,packet.rollover[3]]:packet.targets;
- assert.equal(targets.length,includeDay?6:5);
- if(includeDay)assert.equal(targets[5].name,'tickDetachedCompactOrdinarySocialDayRolloverAtClock');
+ const mixed=includeDay==='mixed';
+ const targets=mixed?packet.mixed:includeDay?[...packet.targets,packet.rollover[3]]:packet.targets;
+ assert.equal(targets.length,mixed?7:includeDay?6:5);
+ if(mixed)assert.deepEqual(targets.map(x=>x.name),['advanceSportsWorld','settleHouseholdSportsTime','tickIndependentSoloHousehold',
+  'tickDetachedCompactOrdinarySocialAtClock','runDetachedCompactPhases','tickDetachedCompactCareAtClock','tickDetachedCompactCareerAtClock']);
+ else if(includeDay)assert.equal(targets[5].name,'tickDetachedCompactOrdinarySocialDayRolloverAtClock');
  const session=new Session(),scripts=new Map(),evidence={node:process.version,v8:process.versions.v8,targetPacketHash:hash(targetText),protocolCalls:[],metadata:[],sources:[],observed:[]};
  let debugging=false,profiling=false,covering=false;
  const post=(method,params={})=>{evidence.protocolCalls.push({method,params});return new Promise((resolve,reject)=>session.post(method,params,(e,r)=>e?reject(e):resolve(r)));};
