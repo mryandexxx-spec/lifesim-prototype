@@ -65,7 +65,7 @@ test('live preview re-renders across residents and opens existing queue without 
     ACTIONS:{},
     renderQueuePanel:(force,requested)=>{scope.fullOpened=true;scope.ownerReadRequested=requested;}
   };
-  const start=gameSrc.indexOf('function renderPlanPeek(){');
+  const start=gameSrc.indexOf('function waitingForPartner(id){');
   const end=gameSrc.indexOf('function renderQueuePanel(force=true,ownerReadRequested=false){',start);
   assert.ok(start>=0&&end>start);
   runInNewContext(gameSrc.slice(start,end),scope);

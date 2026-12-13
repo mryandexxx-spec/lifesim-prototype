@@ -125,7 +125,7 @@ test('B3 actual game checkout and .30 ingress supply the native owner through bo
  const start=source.indexOf('function executeLocalEconomy('),end=source.indexOf('function buyReadyMeal(',start);
  assert.ok(start>=0&&end>start,'actual economy ingress');
  const checkout=source.slice(start,end);
- const qStart=source.indexOf('function advanceWorld03Quantum(receipts){'),qEnd=source.indexOf('// User may view the entire lot',qStart);
+ const qStart=source.indexOf('const partnerWaitHost={'),qEnd=source.indexOf('// User may view the entire lot',qStart);
  assert.ok(qStart>=0&&qEnd>qStart,'actual native quantum wrapper');
  const quantum=source.slice(qStart,qEnd);
  const call=source.match(/const careerEvents=advanceWorld03Quantum\(automaticMealReceipts\);/)?.[0];

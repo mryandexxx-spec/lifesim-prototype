@@ -9,6 +9,7 @@ import {BRANCH_ACTIONS} from './social-graph.js';
 import {CONVERSATION_TOPICS} from './conversation-engine.js';
 import {GIFT_CATALOG,LEISURE_CATALOG,inventoryFor} from './gifts-leisure.js';
 import {getActor,getActorName} from './household.js';
+import {POOL_ACTIVITIES} from './pool-activities.js';
 import {poolActivityLabel} from './pool-touch-policy.js';
 import {residentDisplayName} from './resident-hud.js';
 
@@ -23,7 +24,8 @@ export function labelQueuedTask(game,task){
     task.actionId==='inspect'?'Осмотреть растение':
     task.actionId==='harvest'?'Собрать садовые травы':
     task.actionId==='replant'?'Посадить травы заново':'Полюбоваться садом';
-  if(task.type==='pool')return task.actionId==='jump'?'Прыгнуть и поплавать':'Плавать';
+  if(task.type==='pool')return task.actionId==='jump'?'Прыгнуть и поплавать':
+    (POOL_ACTIVITIES[task.actionId]?.label||'Плавать')+(task.targetId?' · '+residentDisplayName(game,task.targetId):'');
   if(task.type==='object')return task.showerSinging===true?'Петь в душе':task.tvTalk===true?'Поговорить с телевизором':
     task.mirrorPractice===true?'Репетировать речь':
       ACTIONS[task.actionId]?.label||'Предмет';

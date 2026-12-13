@@ -18,3 +18,11 @@ export const SOFA_FRONT_EDGE=SOFA_LAYOUT.z-SOFA_LAYOUT.seatDepth/2;
    The opposite knee pitch keeps the shin pointing downward. */
 export const SOFA_HIP_PITCH=-79;
 export const SOFA_KNEE_PITCH=79;
+
+// Shared immutable seat dimensions for asset fitting and interaction poses.
+export const PURCHASED_SEAT_PROFILES=Object.freeze({
+  chair:Object.freeze({approachZ:-1.03,seatZ:-.04,seatHeight:.615,
+    rootLift:.265,width:.76,depth:.73}),
+  armchair:Object.freeze({approachZ:-1.22,seatZ:-.08,seatHeight:.63,
+    rootLift:.28,width:.96,depth:.95})
+});

@@ -2,6 +2,8 @@ import {isIndependentSoloHousehold,admittedResidentIds,savedResidentActor} from 
 /** LOT-D2d: deterministic, bounded idle swimming in the existing household.
  * One swim action, one clock, one queue, no PlayCanvas or separate rewards.
  */
+import {evaluatePoolLeisure} from './gifts-leisure.js';
+import {activityAdmission} from './pool-swim-runtime.js';
 import {deriveAxes,preferenceAffinity} from './trait-catalog.js';
 import {planPoolAdmission,poolResident,poolHouseholdActors} from './pool-navigation.js';
 import {residentUnavailableForHome} from './career-work.js';
@@ -69,7 +71,32 @@ export function considerAutonomousPool(root,id){
   const slot=Math.floor(now/P.slotMinutes);
   if(item.lastSlot>=slot)return null;
   item.lastSlot=slot;
-  const a=actor(root,id),hour=now%1440/60;
+  if(!eligible(root,id,item))return null;
+  const a=actor(root,id);
+  for(const p of root.world?.outdoors?.pools||[]){
+    if(poolAutoDraw(id,slot,p.poolId)>=poolAutoChance(a.personality))continue;
+    const poolId=p.poolId;
+    if(a.mind?.wish?.id!=='pool.swim'){
+      if(a.needs.social<=52){
+        for(const [peer] of poolHouseholdActors(root)){
+          const budget=root.poolAutoRoutine.byResident[peer];
+          if(peer===id||!budget||!eligible(root,peer,budget))continue;
+          const chat={poolId,actionId:'chat',targetId:peer};
+          if(evaluatePoolLeisure(root,id,peer)?.accepted&&activityAdmission(root,id,chat))return chat;
+        }
+      }
+      const mode=a.needs.energy<77?'rest':
+        a.needs.fun<=47||preferenceAffinity(a.personality,'calm_leisure')>0&&a.needs.fun<60?'float':
+        a.needs.energy>=90&&a.needs.hunger>=75?'train':null;
+      if(mode&&activityAdmission(root,id,{poolId,actionId:mode}))return {poolId,actionId:mode};
+    }
+    const plan=planPoolAdmission(root,id,poolId);
+    if(plan)return {poolId,actionId:'swim',fixtureId:plan.fixtureId};
+  }
+  return null;
+}
+function eligible(root,id,item){
+  const P=POOL_AUTO_POLICY,now=root.minutes,a=actor(root,id),hour=now%1440/60;
   if(!a||root.paused||!root.autonomy?.enabled||a.action||
     a.autonomy?.nextAt>now||root.socialAction||root.phoneCalls?.active||[root.additionalSocial?.initiator,root.additionalSocial?.partner].includes(id)||residentUnavailableForHome(root,id)||
     (root.actionQueues?.byResident?.[id]||[]).length||
@@ -85,18 +112,20 @@ export function considerAutonomousPool(root,id){
     const next=nextCareerShift(root.calendar,work,Math.max(0,now-.001));
     if(next&&next.start-now<P.workBuffer)return null;
   }
-  for(const p of root.world?.outdoors?.pools||[]){
-    const plan=planPoolAdmission(root,id,p.poolId);
-    if(plan&&poolAutoDraw(id,slot,p.poolId)<poolAutoChance(a.personality))
-      return {poolId:p.poolId,actionId:'swim',fixtureId:plan.fixtureId};
-  }
-  return null;
+  return true;
 }
 export function recordAutonomousPoolStart(root,id){
   const a=actor(root,id);
   if(!a||a.action?.id!=='swim'||a.action.automatic!==true)return false;
-  const item=routine(root).byResident[id];
-  item.count=Math.min(POOL_AUTO_POLICY.dailyLimit,item.count+1);
-  item.lastStart=root.minutes;
+  const paired=a.action.waterPair?.owner===id?actor(root,a.action.waterPair.partner):null;
+  if(paired&&paired.action?.waterPair?.session!==a.action.runId)return false;
+  const byId=routine(root).byResident;
+  if(paired)paired.action.automatic=true;
+  for(const who of paired?[id,a.action.waterPair.partner]:[id]){
+    const item=byId[who];
+    item.count=Math.min(POOL_AUTO_POLICY.dailyLimit,item.count+1);
+    item.lastStart=root.minutes;
+    item.lastSlot=Math.floor(root.minutes/POOL_AUTO_POLICY.slotMinutes);
+  }
   return true;
 }

@@ -6,7 +6,7 @@ import {validateSpatialRuntime,dispatchNativeTravel,tickNativeSpatialResident,ou
 import {progressPhoneCalls,phoneCallEngaged} from './phone-calls.js';
 import {gameDayIndex} from './calendar-core.js';
 import {dialogueNeedsDecision} from './dialogue-decision.js';
-import {independentSocialEnabled,independentSocialCommand,independentSocialStateSupported,dispatchAddressedSocial,tickAddressedSocial,enableIndependentAddressedSocial,startFamilyAddressedSocial,startDiscretionaryAddressedSocial,cancelAddressedSocial} from './resident-social-runtime.js';
+import {earlierReadyInvitation,stepPartnerWaits,independentSocialEnabled,independentSocialCommand,independentSocialStateSupported,dispatchAddressedSocial,tickAddressedSocial,enableIndependentAddressedSocial,startFamilyAddressedSocial,startDiscretionaryAddressedSocial,cancelAddressedSocial,waterHost} from './resident-social-runtime.js';
 import {residentMealSequence} from './household.js';
 import {bindIndependentCareerScope,independentCareerScopeMatches} from './career-state.js';
 import {restoreRecruitmentSystem} from './career-recruitment.js';
@@ -282,7 +282,10 @@ export function applyPlayerPoolStop(root,id,expectedAction){
  if(!playerPoolStopAllowed(root,id,expectedAction))return false;
  // An already planned natural exit needs no second path or wait reset.
  // Mark it as player cancellation, retaining the native route and progress.
- if(['exiting','recovering'].includes(expectedAction.stage)){
+ // Keep a linked dry cancellation visible to the other owner until the
+ // next household tick. The stop transaction changes only its own row.
+ if(expectedAction.waterPair&&['approaching','waiting'].includes(expectedAction.stage)||
+    ['exiting','recovering'].includes(expectedAction.stage)){
   expectedAction.exitRequested='cancelled';
   return true;
  }
@@ -941,11 +944,7 @@ export function dispatchAdditionalResidentQueues(root){
       if(!ids.has(id)||!residentAtHome(root,id)||isIndependentIntegratedHousehold(root)&&phoneCallEngaged(root,id)||['departing','waiting','working','returning'].includes(
         root.careerSystem?.byResident?.[id]?.currentShift?.phase)||root.socialAction||
         [root.additionalSocial?.initiator,root.additionalSocial?.partner].includes(id))return false;
-      if(queueHeads(root.actionQueues).some(({residentId,command:invite})=>
-        residentId!==id&&residentAtHome(root,residentId)&&invite.type==='conversation'&&invite.targetId===id&&
-        invite.seq<command.seq&&residentIdsForSimulation(root).includes(residentId)&&
-        !['departing','waiting','working','returning'].includes(root.careerSystem?.byResident?.[residentId]?.currentShift?.phase)&&
-        !(savedResidentActor(root,residentId))?.action))return false;
+      if(earlierReadyInvitation(root,id,command.seq))return false;
       if(command.type==='pool'&&Number.isFinite(command.queuedAt)&&root.minutes-command.queuedAt>=SWIM_MAX_WAIT_MINUTES){
         parkQueuedHead(root.actionQueues,id,command.seq,'resource-busy',root.minutes);return false;
       }
@@ -1347,7 +1346,7 @@ export function startAdditionalResidentAutonomy(root,id,mealSequence=null,option
       const intent=considerAutonomousPool(root,id);
       if(!intent)return false;
       const result=beginPoolSwim(root,id,intent);
-      if(!result)return false;
+      if(!result?.action)return false;
       result.action.automatic=true;
       if(!recordAutonomousPoolStart(root,id)){requestPoolExit(root,id,'admission-failed');return false;}
       rememberAutonomyReason(root,id,result.action,'pool');return true;
@@ -1425,14 +1424,14 @@ export function tickAdditionalResidents(root,minutes,mealSequence=null,optionalO
         }
       }
       tick(actor,minutes,root.world);
-      advancePoolSwim(root,id,minutes);
+      const swimResult=advancePoolSwim(root,id,minutes,waterHost);
       actor.minutes=root.minutes;
       // Same successful dry-exit boundary as the legacy actors, never credit a cancelled swim.
-      if(!actor.action&&actor.event==='Завершил плавание'){
+      if(!actor.action&&swimResult?.completed&&swimResult.mode==='swim'){
         completePoolSwimMind(actor,root.world);
         recordManualPoolRecall(actor,root.minutes,action.automatic===false);
       }
-      if(actor.action?.id==='swim'||actor.event==='Завершил плавание')refreshMind(actor,root.world);
+      if(actor.action?.id==='swim'||swimResult?.completed)refreshMind(actor,root.world);
       continue;
     }
     if(action?.id==='garden'){
@@ -1665,7 +1664,7 @@ export function setIndependentHouseholdControls(root,controls){
  if(controls.autonomy===false&&root.additionalSocial?.automatic)cancelAddressedSocial(root);
  return true;
 }
-function* independentHouseholdPhases(root,minutes,eventSink=null,ownerToken=undefined,protectCareer=false){
+function* independentHouseholdPhases(root,minutes,eventSink=null,ownerToken=undefined,protectCareer=false,waitHost=null){
  prepareHouseholdEffectStep(root,ownerToken);
  if(!isIndependentSoloHousehold(root))throw new TypeError('Expected independent solo qualification');
  if(eventSink!==null&&!Array.isArray(eventSink))throw new TypeError('Invalid independent event sink');
@@ -1687,6 +1686,7 @@ function* independentHouseholdPhases(root,minutes,eventSink=null,ownerToken=unde
        (!career&&root.careerSystem?.byResident?.[id]?.currentShift)||
        (action&&(integrated?!(spatial&&action.id==='travel')&&!validAdditionalAction(action):action.automatic&&!autonomy||action.id!=='move'&&!(autonomy?INDEPENDENT_CARE_ACTIONS:INDEPENDENT_SOLO_ACTIONS).has(action.id)));
     }))throw new Error('Unsupported independent solo qualification state');
+ if(social&&!stepPartnerWaits(root,waitHost))return null;
  // The same native shared clock phases used by v1; they run once for
  // the dwelling, never once per resident. Legacy production phase order
  // around the additional-resident executor is unchanged.
@@ -1721,6 +1721,7 @@ function* independentHouseholdPhases(root,minutes,eventSink=null,ownerToken=unde
    recordBiographySkills(root,biography,HOBBY_SKILLS,currentSkillLevel);
    if(root.autonomy.enabled&&!root.additionalSocial&&!startFamilyAddressedSocial(root))startDiscretionaryAddressedSocial(root);
  }
+ if(social&&!waitHost)stepPartnerWaits(root);
  if(career)applyWorkMoodContext(root,{additional:true});
  events.push(...settleHouseholdBillTime(root,before));
  if(eventSink)eventSink.push(...events);
@@ -1729,8 +1730,8 @@ function* independentHouseholdPhases(root,minutes,eventSink=null,ownerToken=unde
 
 // Same phase boundary proven by P1; the ordinary driver still advances its
 // own native clock and league at the original points, in the original order.
-export function tickIndependentSoloHousehold(root,minutes,eventSink=null,ownerToken=undefined){
- const phases=independentHouseholdPhases(root,minutes,eventSink,ownerToken);
+export function tickIndependentSoloHousehold(root,minutes,eventSink=null,ownerToken=undefined,waitHost=null){
+ const phases=independentHouseholdPhases(root,minutes,eventSink,ownerToken,false,waitHost);
  let result=phases.next();
  if(result.done)return result.value;
  if(result.value.phase!=='clock')throw Error('native-clock-phase');

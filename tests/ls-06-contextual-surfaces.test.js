@@ -64,7 +64,9 @@ test('LS06C3 CAS picker uses the complete topic catalogue and native queue admis
  const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
  const picker=source.slice(source.indexOf('function appendAddressedTopicPicker('),source.indexOf('function renderCasDetails('));
  assert.match(picker,/Object\.entries\(CONVERSATION_TOPICS\)/);
- assert.match(picker,/queueAddressedConversation\(game,id,peer\.value,topic\.value\)/);
+ assert.match(picker,/queueLocalConversation\(id,peer\.value,topic\.value\)/);
+ const admission=source.slice(source.indexOf('function queueLocalConversation('),source.indexOf('function queueLocalShared('));
+ assert.match(admission,/qualifiedLocalCommand\(id,\{type:'conversation',targetId:target,topicId\}\)\.ok\?\s*queueAddressedConversation\(game,id,target,topicId\):null/);
  assert.doesNotMatch(picker,/if\(key==='sports'\)continue/);
 });
 

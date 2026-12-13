@@ -401,8 +401,9 @@ export function kitchenMotionFrame(world,actor){
   return {kind:'fridge',yaw:angle(actor.position,layout.handle),frame:fridgeActionFrame(a,ACTIONS.fridge.duration),layout};
  }
  if(a.id==='dining'&&a.diningStage==='eating'&&a.portionTaken){
+  if(!a.targetInstanceId||!a.diningSeatInstanceId)return null;
   const plate=diningPlatePosition(world,a.targetInstanceId,a.diningSeatInstanceId);
-  return valid(plate)?{kind:'meal',frame:{elapsed:a.elapsed,plate}}:null;
+  return valid(plate)?{kind:'meal',frame:{elapsed:a.elapsed,plate,targetId:a.targetInstanceId,seatId:a.diningSeatInstanceId}}:null;
  }
  const kind=a.id==='cook'&&a.cookStage==='preparing'?'prep':a.id==='cook'&&a.cookStage==='cooking'?'cook':
  a.id==='grill'&&a.grillStage==='cooking'?'grill':a.id==='wash'?'wash':a.id==='prep'?'prep':null;
@@ -1085,7 +1086,46 @@ export function createKitchenOverlay(pc,a,names){
    beforeWorld:beforeWorld.toArray(),afterWorld:afterWorld.toArray(),
    worldDelta:delta.toArray(),worldShift:delta.length()};
  }
+ let serving=null;
+ function eat(frame){
+  const rig=a.prepVisualRoot?{native:true,model:a.prepVisualRoot,base:a.wrapper}:
+   {native:false,model:a.model,base:a.wrapper,bones:a.bones};
+  serving??=mealArms(pc,rig);
+  const none={prop:null,targetError:null,leftError:null};
+  if(!serving||digits.some(d=>d.slice(0,3).some(b=>!b)))return none;
+  const plate=serving.dining(frame.plate);
+  if(!plate)return none;
+  const {front,right}=serving.basis(),shoulder=names.get('upperarm01.R').getPosition();
+  const path=spoonPath(pc,plate,names.get('head').getPosition(),shoulder,front,right,frame.elapsed);
+  const {across,normal,forward,bowl}=path;
+  const palm=palmFrame();
+  const align=new pc.Quat().setFromDirections(palm.across,across);
+  const aligned=align.transformVector(palm.forward);
+  const roll=Math.atan2(across.dot(new pc.Vec3().cross(aligned,forward)),aligned.dot(forward))*180/Math.PI;
+  const orientation=new pc.Quat().setFromAxisAngle(across,roll).mul(align).mul(hand.getRotation());
+  const offset=palmCenter({...palm,across,forward,normal},.0125).sub(palm.wrist);
+  // Handle runs from -.025 to .165, with the grip at .025 along it.
+  const goal=bowl.clone().sub(across.clone().mulScalar(.155)).sub(offset);
+  const pole=right.clone().mulScalar(.45);pole.y=-.6;
+  reach('R',goal,pole);
+  closeGrip({orientation,across,normal,forward});
+  const root=prop('meal'),wrist=hand.getPosition().clone();
+  const actual=palmCenter(palmFrame(),.0125);
+  root.setPosition(wrist);
+  root.setRotation(new pc.Quat().setFromDirections(new pc.Vec3(0,0,1),across));
+  const inverse=root.getWorldTransform().clone().invert();
+  for(const [index,distance] of [[0,.045],[1,.155]]){
+   const center=actual.clone().add(across.clone().mulScalar(distance));
+   root.children[index].setLocalPosition(inverse.transformPoint(center));
+  }
+  root.enabled=true;
+  frame.present?.(plate);
+  const handle=root.children[0].getPosition().clone().sub(across.clone().mulScalar(.045));
+  return {prop:root,targetError:root.children[1].getPosition().distance(bowl),leftError:null,
+   palmGripDistance:handle.distance(actual)};
+ }
  function clear(preserveWashPlan=false){
+  serving?.release();
   washWorkspace?.clear(preserveWashPlan===true);
   releaseGrip();
   if(cookArmWrites)for(const [bone,record] of cookArmWrites)if(record.after&&qdot(bone.getLocalRotation(),record.after)>.999999)bone.setLocalRotation(record.before);
@@ -1101,23 +1141,7 @@ export function createKitchenOverlay(pc,a,names){
   const kind=s.kind,f=s.frame;
   clear(kind==='wash'&&Boolean(washProfileForSku(f.sku)));
   let right=f.right,left=f.left,yaw=f.yaw;
-  if(kind==='meal'){
-   const head=names.get('head').getPosition();
-   const front=a.wrapper.getWorldTransform().transformVector(new pc.Vec3(0,0,.13));
-   const mouth={x:head.x+front.x,y:head.y-.15,z:head.z+front.z};
-   const hip=names.get('root').getPosition();
-   const near=a.wrapper.getWorldTransform().transformVector(new pc.Vec3(-.14,.20,.27));
-   const lap={x:hip.x+near.x,y:hip.y+near.y,z:hip.z+near.z};
-   // A far legacy chair can be legally paired with the table; do not
-   // overextend the arm. Lift the spoon from a reachable lap/rest point.
-   const shoulder=names.get('upperarm01.R').getPosition(),fore=names.get('lowerarm01.R').getPosition(),hand=names.get('wrist.R').getPosition();
-   const reachMax=shoulder.distance(fore)+fore.distance(hand)-.035;
-   const source={...f.plate,y:f.plate.y+.07};
-   const rest=Math.hypot(source.x-shoulder.x,source.y-shoulder.y,source.z-shoulder.z)<=reachMax?source:lap;
-   const bite=(1-Math.cos(f.elapsed*Math.PI*2/3.1))*.5;
-   right={x:rest.x+(mouth.x-rest.x)*bite,y:rest.y+(mouth.y-rest.y)*bite,z:rest.z+(mouth.z-rest.z)*bite};
-   yaw=Math.atan2(front.x,front.z)*180/Math.PI;
-  }
+  if(kind==='meal')return eat(f);
   let trial=null,grip=null;
   if(nativeStandingKitchenPrefab(s)){
    // Common addressed fixture ownership for the two standing actions.
@@ -1416,9 +1440,14 @@ export function createNativeKitchenMotion(pc,model,avatar){
   // Leaving copper also releases its owned stance on a non-null paused
   // kitchen frame, whose normal apply path intentionally does not advance.
   const copperChanged=isCopper(previous)&&(!isCopper(frame)||previous.frame.targetId!==frame.frame.targetId);
-  if(!frame||copperChanged||prepChanged)overlay.clear();
+  if(!frame||copperChanged||prepChanged||previous?.kind==='meal'&&frame.kind!=='meal')overlay.clear();
  },
  restorePaused(){
+  if(frame?.kind==='meal'){
+   if(frame.frame?.seatId&&frame.frame?.targetId&&frame.frame?.plate)overlay.apply(frame);
+   else overlay.clear();
+   return;
+  }
   if(isStanding(frame)){
    // Both native adapters call this after the final avatar/base-position
    // writers. Solve prep once here on the current frame; cold pause can
@@ -1435,8 +1464,157 @@ export function createNativeKitchenMotion(pc,model,avatar){
  apply(){
   // Script postUpdate precedes the game/native adapter's final root writers.
   // Native standing contact belongs exclusively to their late hook above.
-  if(isStanding(frame))return;
+  if(isStanding(frame)||frame?.kind==='meal')return;
   applyCurrent();
  },destroy(){frame=null;held=null;overlay.destroy();}};
 }
 
+
+/** Final, presentation-only hand contacts. Metres, PlayCanvas world space.
+ * Sampling the real chain keeps the same targets usable on both body families. */
+const ease=t=>{t=Math.min(1,Math.max(0,t));return t*t*(3-2*t);};
+export function cookedTransfer(action){
+ const stage=action?.id==='cook'?action.cookStage:action?.id==='grill'?action.grillStage:null;
+ if(!action?.targetInstanceId||!Number.isFinite(action.elapsed)||action.elapsed<0)return null;
+ if(stage==='toFridgeStore'&&action.phase==='walking')return {progress:0,placement:0};
+ if(stage!=='storing'||action.phase!=='using')return null;
+ return fridgeActionFrame(action);
+}
+
+export function mealArms(pc,rig){
+ if(!rig?.base||!rig.model)return null;
+ const {model,native}=rig;
+ const names=native?null:new Map((rig.bones||[]).map(b=>[b.name,b]));
+ const V=(...x)=>new pc.Vec3(...x);
+ function arm(side){
+  const prefix=side==='L'?'Left':'Right';
+  const joint=(mix,cas)=>native?model.findByName('mixamorig:'+prefix+mix):names.get(cas+'.'+side);
+  const upper=joint('Arm','upperarm01'),lower=joint('ForeArm','lowerarm01'),hand=joint('Hand','wrist');
+  const fingers=['Index','Middle','Ring','Pinky'].map((name,i)=>joint('Hand'+name+'1','finger'+(i+2)+'-1'));
+  if(!upper||!lower||!hand||fingers.some(b=>!b))return null;
+  return {upper,lower,hand,fingers,side};
+ }
+ const R=arm('R'),L=arm('L');
+ const head=native?model.findByName('mixamorig:Head'):names.get('head');
+ const spine=native?model.findByName('mixamorig:Spine'):names.get('spine05');
+ if(!R||!L||!head)return null;
+ const up=V(0,1,0);
+ const writes=new Map();
+ function release(){
+  for(const [bone,{before,after}] of writes){
+   const q=bone.getLocalRotation();
+   if(after&&Math.abs(q.x*after.x+q.y*after.y+q.z*after.z+q.w*after.w)>.9999999)bone.setLocalRotation(before);
+  }
+  writes.clear();
+ }
+ function rotate(bone,q){
+  const before=bone.getLocalRotation().clone();
+  bone.setRotation(q);
+  writes.set(bone,{before,after:bone.getLocalRotation().clone()});
+ }
+ function turn(bone,child,goal){
+  const pos=bone.getPosition();
+  const from=child.getPosition().clone().sub(pos).normalize(),to=V().copy(goal).sub(pos).normalize();
+  rotate(bone,new pc.Quat().setFromDirections(from,to).mul(bone.getRotation()));
+ }
+ function palm({hand,fingers,side}){
+  const wrist=hand.getPosition().clone(),points=fingers.map(b=>b.getPosition().clone());
+  const across=points[0].clone().sub(points[3]),width=across.length();across.normalize();
+  const forward=points.reduce((s,p)=>s.add(p),V()).mulScalar(.25).sub(wrist);
+  forward.sub(across.clone().mulScalar(forward.dot(across)));
+  const length=forward.length();forward.normalize();
+  const face=V().cross(forward,across).mulScalar(side==='L'?-1:1).normalize();
+  if(!(length>.02&&width>.015&&valid(wrist)&&valid(face)))return null;
+  return {forward,across,face,length,width,wrist};
+ }
+ function contact(p){
+  return p.wrist.clone().add(p.forward.clone().mulScalar(p.length*.72)).add(p.face.clone().mulScalar(p.width*.16));
+ }
+ function basis(){
+  const right=R.upper.getPosition().clone().sub(L.upper.getPosition());right.y=0;right.normalize();
+  const front=V().cross(up,right).normalize();
+  const mid=V().lerp(L.upper.getPosition(),R.upper.getPosition(),.5);
+  return {right,front,mid};
+ }
+ function support(chain,goal,front,side){
+  const p=palm(chain),{upper,lower,hand}=chain;
+  const axis=front.clone().sub(side.clone().mulScalar(.34)).normalize();
+  const wrist=goal.clone().sub(axis.clone().mulScalar(.72*p.length)).sub(up.clone().mulScalar(.16*p.width));
+  const hip=upper.getPosition().clone();
+  const pole=hip.clone().add(side.clone().mulScalar(.36)).sub(up.clone().mulScalar(.6));
+  const plan=solveTwoBoneTargets({hip,knee:lower.getPosition(),ankle:hand.getPosition(),target:wrist,pole,maxStretch:.99});
+  turn(upper,lower,plan.knee);turn(lower,hand,plan.ankle);
+  const current=palm(chain),align=new pc.Quat().setFromDirections(current.forward,axis);
+  const face=align.transformVector(current.face);
+  const angle=Math.atan2(axis.dot(V().cross(face,up)),face.dot(up))*180/Math.PI;
+  rotate(hand,new pc.Quat().setFromAxisAngle(axis,angle).mul(align).mul(hand.getRotation()));
+  return contact(palm(chain));
+ }
+ function ready(){
+  return [L,R].every(c=>[c.upper,c.lower,c.hand,...c.fingers].every(b=>b.parent&&valid(b.getPosition()))&&
+   c.upper.getPosition().distance(c.lower.getPosition())>.02&&c.lower.getPosition().distance(c.hand.getPosition())>.02&&palm(c));
+ }
+ function dining(plate){
+  release();
+  if(!valid(plate)||!ready())return null;
+  const {mid,right,front}=basis();
+  const food=V().copy(plate).add(up.clone().mulScalar(.065));
+  const reach=R.upper.getPosition().distance(R.lower.getPosition())+R.lower.getPosition().distance(R.hand.getPosition());
+  // A distant legal pairing cannot be reached by extending the forearm.
+  // Bring the one visible dish to the free palm while seated.
+  if(food.distance(R.upper.getPosition())<reach+.12&&food.clone().sub(mid).dot(front)>.08)return V().copy(plate);
+  const left=right.clone().mulScalar(-1);
+  const goal=mid.add(front.clone().mulScalar(.32)).add(left.clone().mulScalar(.105));
+  goal.y=Math.max(plate.y+.055,goal.y-.32);
+  const supported=support(L,goal,front,left);
+  return supported.add(right.mulScalar(.09)).add(up.clone().mulScalar(.012));
+ }
+ function carry(prop,transfer,shelf){
+  release();
+  if(!ready()||!transfer||!valid(shelf))return false;
+  const {mid,right,front}=basis(),{placement:t,progress}=transfer;
+  const scale=prop.tray.getLocalScale(),radius=scale.x*.5,halfHeight=scale.y*.5;
+  const center=mid.add(front.clone().mulScalar(.36));
+  center.y-=.34;
+  center.lerp(center.clone(),shelf,t);
+  center.y+=.065*Math.sin(Math.PI*t);
+  // The door hand is reserved during opening. After placement the shelf
+  // owns the dish, while the arms and door finish their native sequence.
+  const extension=t*(1-ease((progress-.47)/.2));
+  if(spine&&extension>0){
+   const tilt=new pc.Quat().setFromAxisAngle(right,-(native?39:24)*extension);
+   rotate(spine,tilt.mul(spine.getRotation()));
+  }
+  if(progress<=.47){
+   // Slide from the sides to the near rim as the dish enters the fridge.
+   const angle=t*Math.PI*.35;
+   for(const chain of [L,R]){
+    if(chain===R&&progress>.035&&progress<.24)continue;
+    const side=right.clone().mulScalar(chain===R?1:-1);
+    const socket=center.clone().add(side.clone().mulScalar((radius-.008)*Math.cos(angle)))
+     .sub(front.clone().mulScalar((scale.z*.5-.008)*Math.sin(angle)));
+    socket.y-=halfHeight;
+    support(chain,socket,front,side);
+   }
+  }
+  prop.tray.setPosition(center);
+  prop.tray.setEulerAngles(0,Math.atan2(front.x,front.z)*180/Math.PI,0);
+  prop.food.setPosition(center.x,center.y+halfHeight+.043,center.z);
+  return true;
+ }
+ return {release,dining,carry,basis};
+}
+
+export function spoonPath(pc,plate,head,shoulder,front,right,elapsed){
+ const up=new pc.Vec3(0,1,0),bite=(1-Math.cos(elapsed*2*Math.PI/3.1))*.5;
+ const scoop=plate.clone().add(up.clone().mulScalar(.066)).add(right.clone().mulScalar(.025));
+ const mouth=head.clone().add(front.clone().mulScalar(.135)).sub(up.clone().mulScalar(.10));
+ const bowl=new pc.Vec3().lerp(scoop,mouth,bite);
+ bowl.y+=.07*Math.sin(Math.PI*bite);
+ const across=scoop.clone().sub(shoulder);across.y*=.44;across.normalize();
+ const towardMouth=right.clone().mulScalar(-.74).sub(front.clone().mulScalar(.67)).normalize();
+ across.lerp(across.clone(),towardMouth,ease(bite)).normalize();
+ const forward=up.clone().sub(across.clone().mulScalar(up.dot(across))).normalize();
+ const normal=new pc.Vec3().cross(forward,across).normalize();
+ return {bowl,forward,normal,across};
+}

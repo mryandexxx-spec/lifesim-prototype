@@ -5,7 +5,8 @@
 import {poolHasExit} from './pool-equipment.js';
 import {planPoolEntry,poolResident,poolHouseholdActors} from './pool-navigation.js';
 import {MAX_ACTION_QUEUE} from './action-queue.js';
-import {SWIM_START} from './pool-swim-runtime.js';
+import {POOL_ACTIVITIES,poolProfile,poolThreshold,newPoolMode} from './pool-activities.js';
+import {activityAdmission} from './pool-swim-runtime.js';
 
 const STAGE_TEXT=Object.freeze({
   approaching:'Идёт к бассейну',waiting:'Ждёт свободную лестницу',
@@ -13,27 +14,34 @@ const STAGE_TEXT=Object.freeze({
   recovering:'Безопасно выбирается из воды'
 });
 
-export function poolActionStatus(root,id,poolId,{actionId='swim',fixtureId=null}={}){
+export function poolActionStatus(root,id,poolId,{actionId='swim',fixtureId=null,targetId=null}={}){
   const actor=poolResident(root,id);
   const pool=root?.world?.outdoors?.pools?.find(p=>p.poolId===poolId);
   const result=(available,reason='',info='')=>({available,reason,info});
   if(!actor)return result(false,'Персонаж не найден');
   if(!pool)return result(false,'Этот бассейн удалён');
-  if(actor.action?.id==='swim'&&actor.action.poolId===poolId)
+  if(actor.action?.id==='swim'&&actor.action.poolId===poolId&&!newPoolMode(actionId))
     return result(false,'Персонаж уже плавает или идёт к этому бассейну');
   if(!poolHasExit(root.world.outdoors,poolId))
     return result(false,'Сначала установи лестницу или ступени для выхода');
-  if(actionId!=='swim'&&actionId!=='jump')
+  if(actionId!=='swim'&&actionId!=='jump'&&!newPoolMode(actionId))
     return result(false,'Неизвестное действие');
   if(actionId==='jump'&&!root.world.outdoors.poolFixtures?.some(f=>
     f.fixtureId===fixtureId&&f.poolId===poolId&&f.kind==='board'))
     return result(false,'Трамплин убран или перемещён');
-  if(actor.needs.energy<SWIM_START.energy)
-    return result(false,'Мало сил: нужно не меньше 30');
-  if(actor.needs.bladder<SWIM_START.bladder)
-    return result(false,'Сначала в туалет: потребность ниже 25');
+  const min=poolThreshold(actionId);
+  if(actor.needs.energy<min.energy)
+    return result(false,'Мало сил: нужно не меньше '+min.energy);
+  if(actor.needs.bladder<min.bladder)
+    return result(false,'Сначала в туалет: потребность ниже '+min.bladder);
   if((root.actionQueues?.byResident?.[id]||[]).length>=MAX_ACTION_QUEUE)
     return result(false,'План заполнен: сначала освободи место');
+  if(newPoolMode(actionId)){
+    const plan=activityAdmission(root,id,{actionId,poolId,targetId},{preview:true});
+    const reason={train:'Нужен свободный отрезок длиной от 3 м',float:'Нужно свободное место для головы и ног',
+      rest:'У края нет свободного места для отдыха',chat:'Нужны готовый собеседник и два места со свободным выходом'};
+    return result(Boolean(plan),plan?'':reason[actionId],POOL_ACTIVITIES[actionId].minutes+' мин в воде');
+  }
   // Ignore temporary shared-ladder/slot reservations when offering a future
   // FIFO command: D2b will reserve only when the command actually starts.
   const plan=planPoolEntry(root.world,actor.position,poolId,{
@@ -58,8 +66,10 @@ export function poolWishCommand(root,id){
 }
 export function poolActivityLabel(action){
   if(action?.id!=='swim')return null;
-  const label=STAGE_TEXT[action.stage]||'Плавание';
+  if(action.stage==='swimming'&&action.waterPair&&action.waitElapsed>0)return 'Ждёт собеседника в воде';
+  const profile=poolProfile(action);
+  const label=action.stage==='swimming'?profile.active:STAGE_TEXT[action.stage]||'Плавание';
   return action.stage==='swimming'
-    ?label+' · '+Math.min(100,Math.round((action.waterElapsed||0)/45*100))+'%'
+    ?label+' · '+Math.min(100,Math.round((action.waterElapsed||0)/profile.minutes*100))+'%'
     :label;
 }

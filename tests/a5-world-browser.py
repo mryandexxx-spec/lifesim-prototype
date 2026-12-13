@@ -340,6 +340,8 @@ async def main():
     completed.append('admission');print('CAS_PHASE_PASS admission',round(time.monotonic()-stage_started,2),flush=True)
    if scope in ('all','locomotion'):
     stage_started=time.monotonic();print('CAS_PHASE_START locomotion',flush=True)
+    from legacy_dry_walk import check_dry_walk
+    await check_dry_walk(fresh,rows,snapshot,out)
     # Baseline locomotion trace of the shipped controller, not a contact qualification.
     import copy
     traces=[]
@@ -475,6 +477,8 @@ async def main():
     await ctx.close()
     completed.append('locomotion');print('CAS_PHASE_PASS locomotion',round(time.monotonic()-stage_started,2),flush=True)
    if scope in ('all','overlays'):
+    from meal_contacts import meal_contacts
+    await meal_contacts(fresh, rows, m, out)
     stage_started=time.monotonic();print('CAS_PHASE_START overlays',flush=True)
     # Actual saved, admitted CAS rigs at native reading, water and swim phases.
     for name,kind,has_prop in [('reading','reading',True),('watering','water',True),('swimming','swim',False)]:

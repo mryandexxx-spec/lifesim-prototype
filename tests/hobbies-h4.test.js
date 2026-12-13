@@ -57,7 +57,9 @@ test('H4 invalid XP/old saves create no imaginary progress, no imaginary skill',
   assert.equal(skillProfileRows(broken,HOBBY_SKILLS)[0].xp,0);
   assert.equal(skillProfileRows({schema:1,xpById:{literature:-100}},HOBBY_SKILLS)[0].level,0);
   assert.equal(skillProfileRows({schema:1,xpById:{literature:'135'}},HOBBY_SKILLS)[0].level,0);
-  assert.equal(skillProfileRows(newSkillProgress(),HOBBY_SKILLS).length,6);
+  assert.equal(skillProfileRows(newSkillProgress(),HOBBY_SKILLS).length,7);
+  assert.equal(skillProfileRows(loaded.skills,HOBBY_SKILLS)[6].id,'fitness');
+  assert.equal(skillProfileRows(loaded.skills,HOBBY_SKILLS)[6].xp,0);
   assert.equal(skillProfileRows(newSkillProgress(),HOBBY_SKILLS)[5].id,'music');
   assert.equal(skillProfileRows(newSkillProgress(),HOBBY_SKILLS)[1].id,'painting');
   assert.equal(skillProfileRows(newSkillProgress(),HOBBY_SKILLS)[2].id,'cooking');

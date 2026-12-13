@@ -183,3 +183,49 @@ test('successful native addressed talk consumes its actual row and retires the i
  assert.equal(pendingActions(q,'mira').length,0);assert.equal(gate.take(token).ok,false);
  assert.equal(root.additionalSocial.seq,task.seq,'stale token cannot acknowledge or interrupt the active conversation');
 });
+
+import {stepPartnerWaits} from '../src/resident-social-runtime.js';
+import {tickIndependentSoloHousehold} from '../src/resident-activity-runtime.js';
+test('busy invitation uses the actual bound checkpoint before allowing the next head',()=>{
+ const initial=native();setHouseholdAutonomy(initial,false);
+ enqueueAction(initial.actionQueues,'mira',object('bed'));
+ const invitation=enqueueAction(initial.actionQueues,'alex',{type:'social',actionId:'talk',targetId:'mira'});
+ const follow=enqueueAction(initial.actionQueues,'alex',object('fridge'));
+ const f=storage(initial),root=f.session.root;
+ setIndependentHouseholdControls(root,{paused:false});
+ tickIndependentSoloHousehold(root,.3);
+ const timer=root.actionQueues.byResident.alex[0].partnerWait;
+ assert.equal(timer.seq,invitation.seq);
+ ok(f.session.write(root));
+ const reopened=openIndependentStorageSession(f.adapter,'source','bound');
+ assert.equal(reopened.status,'ready',reopened.reason);
+ assert.deepEqual(reopened.root.actionQueues.byResident.alex[0].partnerWait,timer);
+ const r=reopened.root;
+ setIndependentHouseholdControls(r,{paused:false});
+ for(let i=0;i<33;i++)tickIndependentSoloHousehold(r,.3,null,undefined,{expire(){assert.fail("early expiry")}});
+ const current=copy(r.actionQueues),bytes=f.map.get('bound');
+ const host={expire(id,task){return reopened.editQueue(r,cmd('remove-pending',id,task.seq)).ok;}};
+ f.arm('quota');assert.equal(stepPartnerWaits(r,host),false);
+ assert.equal(f.writes(),1);assert.deepEqual(r.actionQueues,current);assert.equal(f.map.get('bound'),bytes);
+ f.arm('none');assert.ok(stepPartnerWaits(r,host));assert.equal(f.writes(),1);
+ assert.deepEqual(r.actionQueues.byResident.alex,[follow]);
+ assert.equal(f.map.get('source'),f.source);
+ const final=openIndependentStorageSession(f.adapter,'source','bound');
+ assert.equal(final.status,'ready');assert.deepEqual(final.root.actionQueues,r.actionQueues);
+});
+
+import {conversationActor,conversationOptions,createConversation} from '../src/conversation-engine.js';
+test('the bound dialogue reads the addressed sender’s own charisma and excludes former residents',()=>{
+ let root=native();const p=ok(proposeCharacterCreation(root,{identity:{firstName:'Вера',lastName:'Тест',lifeStage:'adult'},personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}},loadHousehold));
+ root=ok(proposeResidentAdmission(p.root,p.id)).root;setHouseholdAutonomy(root,false);root=loadHousehold(copy(root));
+ activeResidentActor(root,p.id).skills={schema:1,xpById:{charisma:485}};
+ const f=storage(root),s=f.session,r=s.root;
+ for(const id of ['alex','mira',p.id])assert.ok(conversationActor(r,id)===activeResidentActor(r,id),id);
+ const c=createConversation('daily');
+ r.additionalSocial={initiator:p.id,partner:'mira',conversation:c};
+ const choices=conversationOptions(c,r);r.additionalSocial=null;
+ assert.equal(choices.find(o=>o.id==='daily.reframe').locked,false);
+ assert.equal(choices.find(o=>o.id==='daily.inspire').locked,true);
+ ok(s.residence({type:'move-out',id:p.id,confirmed:true}));
+ assert.equal(conversationActor(s.root,p.id),null);
+});

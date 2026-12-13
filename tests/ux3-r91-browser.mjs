@@ -60,10 +60,48 @@ try{
    assert.equal(await p.locator('button#r91-mood').count(),1);
    const visible=()=>p.evaluate(()=>[...document.querySelectorAll('#dashboard .resident-switch button')].filter(e=>e.getClientRects().length).map(b=>b.id));
    assert.equal((await visible()).length,4);
-   const geometry=()=>p.evaluate(()=>{const r=s=>{const b=document.querySelector(s).getBoundingClientRect();return {x:b.x,y:b.y,w:b.width,h:b.height}};return {hud:r('#dashboard'),nav:r('.life-nav'),active:r('#dashboard .resident-switch button[aria-pressed=true]'),date:r('#calendar-anchor-toggle'),overflow:document.documentElement.scrollWidth>innerWidth+1}});
+   const geometry=()=>p.evaluate(()=>{const r=s=>{const b=document.querySelector(s).getBoundingClientRect();return {x:b.x,y:b.y,w:b.width,h:b.height}};return {hud:r('#dashboard'),nav:r('.life-nav'),active:r('#r91-active'),date:r('#calendar-anchor-toggle'),overflow:document.documentElement.scrollWidth>innerWidth+1}});
    const compact=await geometry();c.compact=compact;assert.equal(compact.hud.h,64);assert.ok(!compact.overflow);assert.ok(Math.abs(compact.active.y-compact.date.y)<=2);
+   const rail=async(full=false)=>p.evaluate(full=>{
+    const tiles=[...document.querySelectorAll('#dashboard .resident-switch button')].filter(b=>b.getClientRects().length);
+    const current=tiles.filter(b=>b.getAttribute('aria-pressed')==='true');
+    const mirror=document.querySelector('#r91-active');
+    if(current.length!==1||mirror.hasAttribute('aria-pressed'))throw Error('Multiple active roster entries');
+    for(const selector of ['.r91-person-name','.r91-portrait']){
+     const value=b=>{const el=b.querySelector(selector);return el.tagName==='IMG'?el.getAttribute('src'):el.textContent};
+     if(value(current[0])!==value(mirror))throw Error('Stale summary '+selector);
+    }
+    const names=(selector,min,max)=>[...document.querySelectorAll(selector)].map(svg=>{
+     const r=svg.getBoundingClientRect(),ref=svg.querySelector('use').getAttribute('href');
+     if(r.width<min||r.width>max||r.height!==r.width||svg.getBBox().width<1||
+        !document.querySelector(ref)||getComputedStyle(svg).pointerEvents!=='none')throw Error('Broken need picture '+ref);
+     return ref;
+    });
+    const mini=names('.r91-mini-cell svg',20,24);
+    if(mini.length!==6||new Set(mini).size!==6)throw Error('Missing need');
+    if(full&&String(mini)!==String(names('#dashboard .need-icon svg',28,30)))throw Error('Need mismatch');
+    function box(b){
+     const {x,y,width,height}=b.getBoundingClientRect();
+     const hit=document.elementFromPoint(x+width/2,y+height/2);
+     if(!b.contains(hit)||width<44||height<44)throw Error('Blocked control '+b.id+' by '+hit?.id);
+     return [b.id,x,y,width,height];
+    }
+    const rects=tiles.map(box);
+    const top=box(mirror)[2];
+    if(top!==(innerWidth<=365?17:20))throw Error('HUD offset '+top);
+    if(tiles.some((tile,i)=>rects[i][1]+rects[i][3]<innerWidth-12||
+      i&&rects[i][2]<rects[i-1][2]+rects[i-1][4]))throw Error('Unstable roster');
+    if(full&&rects.at(-1)[2]+rects.at(-1)[4]>document.querySelector('#dashboard .needs').getBoundingClientRect().top)
+     throw Error('Needs cover resident');
+    return rects;
+   },full);
+   const order=await rail();
+   assert.deepEqual(order.map(([id])=>id),['alex','mira',...seed.ids].map(id=>'pick-'+id));
+   await tap('#r91-active');await tap('#r91-active');
+   assert.equal((await status()).selected,initial.selected);assert.deepEqual(await rail(),order);
    await tap('#hud-toggle');assert.equal(await p.locator('#dashboard').getAttribute('data-collapsed'),'false');
    await p.locator('#r91-close-needs').waitFor({state:'visible'});
+   assert.deepEqual(await rail(true),order);
    const full=await geometry();c.full=full;await shot('full');assert.deepEqual(full.hud,compact.hud);assert.deepEqual(full.nav,compact.nav);
    await tap('#pick-'+seed.ids[0]);assert.equal((await status()).selected,seed.ids[0]);assert.equal(await p.locator('#dashboard').getAttribute('data-collapsed'),'false');assert.ok(await p.locator('#cas-resident-details').isHidden());
    await tap('#r91-mood');await p.locator('#insight-panel').waitFor({state:'visible'});assert.ok(await p.locator('#r91-close-needs').isHidden());await tap('#insight-close');
@@ -94,6 +132,7 @@ try{
    const phoneTap=async()=>{const b=await p.locator('#career-phone-toggle').boundingBox();assert.ok(b&&b.width>=44&&b.height>=44);const before=await touches();await p.touchscreen.tap(b.x+b.width/2,b.y+b.height/2);assert.ok((await touches())>before);await phone.waitFor({state:'visible',timeout:8000});};
    for(const id of ['alex','mira',...seed.ids]){
     await tap('#pick-'+id);assert.equal((await status()).selected,id);
+    assert.deepEqual(await rail(),order);
     const nav=await navState();c.phoneNav=nav;assert.equal(nav['career-phone-toggle'].expanded,'false');assert.equal(nav['career-phone-toggle'].background,nav['home-open'].background);assert.equal(nav['career-phone-toggle'].color,nav['view-toggle'].color);assert.ok(Object.values(nav).every(n=>n.hit),JSON.stringify(nav));
     await phoneTap();assert.equal(await phone.getAttribute('aria-label'),'Смартфон: главный экран');assert.equal(await phone.locator('.phone-platform-tile').count(),7);assert.equal(await p.locator('#career-phone-toggle').getAttribute('aria-expanded'),'true');
     const device=await phone.locator('.phone-device-r2').evaluate(e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,viewport:[innerWidth,innerHeight],rootOverflow:document.documentElement.scrollWidth>innerWidth+1,route:e.dataset.route,clock:e.querySelector('.phone-device-clock').textContent};});
@@ -125,12 +164,14 @@ try{
       await tap('#career-phone-panel .phone-platform-back');
       assert.ok(Math.abs((await phoneBody.evaluate(e=>e.scrollTop))-originalScroll)<=2,'Back restores actual work scroll');
       assert.equal(await p.evaluate(()=>document.activeElement?.dataset.workSection),'vacancies','Back restores native work focus');
+      await tap('#career-phone-panel [data-work-section="resume"]');
       await tap('#career-phone-panel [data-work-section="history"]');
       await tap('#career-phone-panel .phone-platform-home');
       await tap('#career-phone-panel .career-phone-x');
       assert.equal(await p.evaluate(()=>document.activeElement?.id),'career-phone-toggle','explicit phone origin focus');
       await phoneTap();await tap('#career-phone-panel [data-phone-app="work"]');
-      assert.equal(await phone.locator('[data-work-section="history"]').getAttribute('aria-pressed'),'true','Home/close/reopen preserves work context');
+      assert.equal(await phone.locator('[data-work-section="resume"]').getAttribute('aria-pressed'),'true');
+      assert.match(await phone.locator('.career-phone-body').innerText(),/ИСТОРИЯ/,'Home/close/reopen preserves work history');
       assert.ok(await phone.evaluate(e=>e.contains(document.activeElement)),'focus remains inside native phone');
       await p.locator('#career-phone-toggle').focus();
       assert.ok(await phone.evaluate(e=>e.contains(document.activeElement)),'outside focus is recovered');
@@ -208,6 +249,7 @@ try{
    const evicted=seed.ids[0],other=seed.ids[1];await tap('#cas-profile-'+other);assert.equal((await status()).selected,evicted);await tap('#cas-select-'+other);assert.equal((await status()).selected,other);assert.ok(await p.locator('#cas-create-dialog').isHidden());
    await tap('#pick-'+evicted);await tap('#view-toggle');await tap('#menu-cas-create-btn');await tap('#cas-profile-'+evicted);await tap('#cas-evict-'+evicted,{reload:true});await ready(3);
    const moved=await status();assert.ok(!moved.residents.includes(evicted));assert.ok(moved.selected!==evicted);assert.ok(!(await visible()).includes('pick-'+evicted));assert.equal(moved.directory.find(r=>r.id===evicted).status,'unhoused');
+   assert.deepEqual(await rail(),order.slice(0,3).map((row,i)=>i===2?['pick-'+other,...row.slice(1)]:row));
    await waitPhotos([other]);assert.equal((await hudPhotos([other]))[other],photos[other],'warm reload reuses same image bytes');
    c.warmPortraits=await p.evaluate(()=>window.__LifeSimMOBR4QA.portraits());assert.ok(c.warmPortraits.some(row=>row.id===other&&row.source==='cache'&&row.attempts===0),JSON.stringify(c.warmPortraits));
    await phoneTap();await tap('#career-phone-panel [data-phone-app="calls"]');

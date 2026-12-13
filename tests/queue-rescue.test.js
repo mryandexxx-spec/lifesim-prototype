@@ -131,7 +131,7 @@ test('7/30-day save/reload stress keeps parked manual plans and second resident 
     const archived=enqueueAction(root.actionQueues,'alex',{type:'object',actionId:'fridge'});
     const next=enqueueAction(root.actionQueues,'alex',{type:'object',actionId:'bed'});
     const second=enqueueAction(root.actionQueues,'mira',
-      {type:'social',targetId:'alex',actionId:'talk'});
+      {type:'object',actionId:'shower'}); // independent personal work, with no invitation deadline
     assert.ok(parkQueuedHead(root.actionQueues,'alex',archived.seq,
       'unreachable-route',root.minutes));
     for(let hour=0;hour<days*24;hour++){

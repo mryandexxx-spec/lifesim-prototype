@@ -42,7 +42,7 @@ test('C2 defers secondary navigation and retains protected gameplay/save flow',(
  assert.match(save,/result=writeGameCandidate\(game\)/);
  assert.match(boundary,/if\(!canWriteGameSave\(\)\)return \{ok:false,reason:'storage-locked'\}/);
  assert.match(boundary,/localStorage\.getItem\(registryReleaseKey\)!==null/);
- assert.match(boundary,/return writeV1Save\(localStorage,SAVE_KEY,next\)/);
+ assert.match(boundary,/const result=writeV1Save\(localStorage,SAVE_KEY,next\);\s*if\(result.reason==='uncertain-write'\)fenceUncertainV1Write\(\);\s*return result;/);
  assert.match(boundary,/independentStorageSession\.write\(game\)/);
  assert.match(boundary,/independentStorageSession\.writeSharedEdit\(game,next\)/);
  assert.match(game,/readPreference:\(\)=>localStorage\.getItem\(HUD_COMPACT_KEY\)/);

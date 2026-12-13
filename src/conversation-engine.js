@@ -1,3 +1,4 @@
+import {isIndependentSoloHousehold,activeResidentActor,residentStorageIdentity} from './resident-registry.js';
 import {parseReputationAct,reputationAct,reputationReportChoices,reputationReportEvidence} from './reputation.js';
 /** Original, headless 0.9a conversation engine. Saves only validated IDs, no player text. */
 import {getPerspective} from './social-perspective.js';
@@ -21,11 +22,12 @@ const knownTopic=x=>typeof x==='string'&&Object.hasOwn(CONVERSATION_TOPICS,x);
 const inTopic=(topic,id)=>knownTopic(topic)&&((topic==='gossip'&&Boolean(parseReputationAct(id)))||CONVERSATION_TOPICS[topic].lines.includes(id)||(topic==='daily'&&Object.hasOwn(pilotActs,id))||(Object.hasOwn(CONTEXT_DIALOGUE_ACTS,id)&&CONTEXT_DIALOGUE_ACTS[id].topic===topic));
 const act=id=>reputationAct(id)??(Object.hasOwn(CONTEXT_DIALOGUE_ACTS,id)?CONTEXT_DIALOGUE_ACTS[id]:CONVERSATION_ACTS[id]);
 const cleanName=x=>typeof x==='string'?x.replace(/[<>&\u0000-\u001f]/g,'').trim().slice(0,64):'';
-const reportName=(root,id)=>cleanName(id==='alex'?'Алекс':id==='mira'?'Мира':root?.population?.residentsById?.[id]?.identity?.firstName)||'Этот знакомый';
+const reportName=(root,id)=>cleanName(id==='alex'?'Алекс':id==='mira'?'Мира':isIndependentSoloHousehold(root)?residentStorageIdentity(root,id)?.firstName:root?.population?.residentsById?.[id]?.identity?.firstName)||'Этот знакомый';
 const contribution=(id,accepted)=>accepted?Math.max(1,act(id).weight):-4;
 export const activeConversationAction=root=>root?.socialAction?.conversation?root.socialAction:
   root?.additionalSocial?.conversation?root.additionalSocial:null;
 export function conversationActor(root,id){
+  if(isIndependentSoloHousehold(root))return activeResidentActor(root,id);
   if(id==='alex')return root;
   if(id==='mira')return root?.otherSim;
   if(typeof id!=='string'||!/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id))return null;

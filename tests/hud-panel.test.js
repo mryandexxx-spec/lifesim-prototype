@@ -111,3 +111,25 @@ test('R9.1 SVG namespace cannot collide with real DOM controls',()=>{
  assert.ok(ids.includes('r91-glyph-mood'));assert.ok(!symbols.includes('r91-mood'));
  assert.ok(code.includes('<use href="#r91-glyph-'));
 });
+
+test('all six need illustrations have their own namespace and preserve action glyphs',async()=>{
+ const {mountNeedPictures}=await import('../src/hud-panel.js');
+ const icons={},registry={setAttribute(){}};
+ mountNeedPictures({createElement:()=>registry,querySelector(selector){
+  if(selector==='.app-shell')return {prepend:e=>assert.equal(e,registry)};
+  const id=selector.match(/data-need="([^"]+)"/)[1];
+  return icons[id]={setAttribute:(key,v)=>assert.deepEqual([key,v],['aria-hidden','true'])};
+ }});
+ assert.deepEqual(Object.keys(icons),['hunger','energy','hygiene','fun','social','bladder']);
+ assert.equal((registry.innerHTML.match(/<symbol /g)||[]).length,6);
+ for(const [id,icon] of Object.entries(icons)){
+  assert.ok(icon.innerHTML.includes('href="#need-picture-'+id+'"'));
+  const markup=registry.innerHTML.split('id="need-picture-'+id+'"')[1].split('</symbol>')[0];
+  assert.ok(markup.includes('viewBox="0 0 32 32"')&&markup.includes('<path'));
+  assert.ok(new Set(markup.match(/fill="#[a-f0-9]+"/gi)).size>=3);
+ }
+ assert.doesNotMatch(registry.innerHTML,/href=|<image|<script|<animate|<text|r91-glyph-/);
+ const game=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ assert.match(game,/onActiveTap:handleResidentPickerTap/);
+ assert.match(game,/!residentSwitch\.contains\(event\.target\)&&!\$\('r91-active'\)\?\.contains\(event\.target\)/);
+});

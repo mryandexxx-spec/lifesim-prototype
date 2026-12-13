@@ -1,3 +1,6 @@
+import {startPhoneCall} from '../src/phone-calls.js';
+import {enqueueAction} from '../src/action-queue.js';
+import {chooseResidentAction} from '../src/household.js';
 /** Real game WebKit touch, not a physical iPhone test. Long sessions seeded
  * through the production queue/choice API; every tested UI action is a tap. */
 import assert from 'node:assert/strict';
@@ -13,6 +16,7 @@ import {markAcquainted,applySocialEvent} from '../src/social-graph.js';
 import {proposeFamilyPlan} from '../src/family-plans.js';
 import {queueAddressedConversation} from '../src/resident-social-runtime.js';
 import {isWalkable,isClearLine,findPath} from '../src/navigation.js';
+import {savedHousehold,decodeSavedHousehold} from './saved-dialogue-household.mjs';
 const sha=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
 if(process.env.LS06_EXPECTED_SHA)assert.equal(sha,process.env.LS06_EXPECTED_SHA);
 const out='artifacts/ls06-dialogue';mkdirSync(out,{recursive:true});
@@ -46,6 +50,91 @@ function fixture(extra){
 }
 const browser=await webkit.launch({headless:true});
 try{
+ // A real invitation tap, then a later independent task through the native
+ // serializer on a synthetic, cold profile. No writes into the live game.
+ report.wait=[];
+ for(const [extra,short] of [[false,false],[true,false],[true,true]]){
+  const a=extra?'resident_3':'alex',b='mira';
+  let seed=newHousehold('2026-11-30');seed.calendar.anchorConfirmed=true;
+  if(extra){
+   const ids=['alex','mira','resident_3','resident_4'];
+   const make=id=>({id,identity:{firstName:id==='resident_3'?'Вера':'Илья',lastName:'Тест',lifeStage:'adult'},actor:newGame()});
+   seed.population={schema:1,nextResidentSerial:5,residentsById:{resident_3:make('resident_3'),resident_4:make('resident_4')},linksByResident:Object.fromEntries(ids.map((id,i)=>[id,{familyId:'family_'+(i+1),dwellingId:'dwelling_1'}])),kinship:[]};
+   seed=loadHousehold(clone(seed));
+   getActor(seed,a).position={x:7,z:1};
+  }
+  setHouseholdAutonomy(seed,false);
+  seed.otherSim.needs.energy=12;seed.speed=extra?3:1;
+  markAcquainted(seed.socialGraph,a,b,seed.minutes);
+  if(short){
+   seed.otherSim.needs.energy=80;
+   assert.ok(startPhoneCall(seed,'alex',b).ok);
+  }else assert.ok(chooseResidentAction(seed,'bed',false,b));
+  const ctx=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,serviceWorkers:'block'});
+  const row={a,b,short,errors:[]};report.wait.push(row);
+  try{
+   await ctx.addInitScript(({key,record,tour})=>{if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(record));localStorage.setItem(tour,'done');},{key:SAVE_KEY,record:seed,tour:UI_TOUR_STORAGE_KEY});
+   const page=await ctx.newPage();page.on('pageerror',e=>row.errors.push(e.message));
+   const state=()=>page.evaluate(()=>JSON.parse(window.__LifeSimWorldReadQA.rootBytes()));
+   const ready=async()=>{await page.locator('#loading').waitFor({state:'hidden',timeout:85000});await page.waitForFunction(()=>window.__LifeSimWorldReadQA?.status().ready);};
+   const tap=async el=>{if(typeof el==='string')el=page.locator(el);await el.scrollIntoViewIfNeeded({timeout:13000});await el.tap({timeout:13000});};
+   const url='http://127.0.0.1:8765/?furniture=qa&garden-start-paused=1&world-read=qa';
+   await page.goto(url,{waitUntil:'domcontentloaded'});await ready();
+   if(extra)await tap('#pick-resident_3');
+   await tap('#view-toggle');await tap('#r91-profile-entry');
+   if(extra)await tap(page.locator('#cas-resident-details').getByRole('button',{name:'Отношения · доступно',exact:true}));
+   else await tap('#mind-relationship-card-btn');
+   const panel=page.locator('#social-menu-panel');
+   await panel.getByLabel('С кем отношения').selectOption(b);
+   const group=panel.locator('details[data-ls07-group="Беседа"]');
+   await tap(group.locator('summary'));await tap(group.getByRole('button',{name:extra?'Как проходит день':'Поговорить',exact:true}));
+   await tap(panel.locator('[data-ux05-confirm]').getByRole('button',{name:'В очередь',exact:true}));
+   const queued=await state(),head=queued.actionQueues.byResident[a][0];
+   assert.equal(head.targetId,b);assert.equal(head.type,extra?'conversation':'social');assert.ok(queued.paused&&!head.partnerWait);
+   await tap('#pause-btn');
+   await page.waitForFunction(a=>JSON.parse(window.__LifeSimWorldReadQA.rootBytes()).actionQueues.byResident[a][0]?.partnerWait?.since!=null,a);
+   await page.waitForFunction(()=>document.querySelector('.r91-current')?.title.includes('Ждёт · Мира'));
+   if(short){
+    await page.waitForFunction(seq=>JSON.parse(window.__LifeSimWorldReadQA.rootBytes()).additionalSocial?.seq===seq,head.seq,{timeout:55000});
+    const admitted=await state();
+    assert.equal(admitted.phoneCalls.receipts.length,1);
+    assert.deepEqual(admitted.actionQueues.byResident[a],[]);
+    assert.equal(admitted.additionalSocial.partner,b);
+    assert.equal(admitted.additionalSocial.initiator,a);
+    assert.ok(admitted.additionalSocial.createdAt-seed.minutes<10);
+    assert.deepEqual(row.errors,[]);row.status='PASS';flush();continue;
+   }
+   await tap('#pause-btn');
+   const mid=await state(),timer=mid.actionQueues.byResident[a][0].partnerWait;
+   assert.ok(mid.paused&&mid.minutes>timer.since&&mid.minutes<timer.since+10);
+   const persisted=await page.evaluate(key=>JSON.parse(localStorage.getItem(key)),SAVE_KEY);
+   assert.deepEqual(persisted.actionQueues.byResident[a][0].partnerWait,timer);
+   const next=enqueueAction(persisted.actionQueues,a,{type:'object',actionId:'fridge'});assert.ok(next);
+   await ctx.addInitScript(({key,raw})=>{if(!sessionStorage.getItem('followup')){localStorage.setItem(key,raw);sessionStorage.setItem('followup','done');}},{key:SAVE_KEY,raw:JSON.stringify(persisted)});
+   await page.reload({waitUntil:'domcontentloaded'});await ready();
+   const loaded=await state();assert.ok(loaded.paused);assert.deepEqual(loaded.actionQueues.byResident[a][0].partnerWait,timer);
+   if(extra)await tap('#pick-resident_3');
+   await page.evaluate(key=>{
+    window.expiry=[];
+    const t=document.querySelector('#toast');
+    new MutationObserver(()=>{
+     if(t.textContent.includes('Совместное действие отменено'))
+      window.expiry.push([t.textContent,JSON.parse(window.__LifeSimWorldReadQA.rootBytes()).minutes,JSON.parse(localStorage.getItem(key)).minutes]);
+    }).observe(t,{childList:true});
+   },SAVE_KEY);
+   await tap('#pause-btn');
+   await page.waitForFunction(()=>window.expiry.length>0,null,{timeout:55000});
+   row.notice=await page.evaluate(()=>window.expiry);
+   assert.match(row.notice[0][0],/Мира/);row.elapsed=row.notice[0][1]-timer.since;
+   row.savedAt=row.notice[0][2]-timer.since;
+   assert.ok(row.elapsed>=10-1e-6&&row.elapsed<11,JSON.stringify(row));
+   assert.ok(row.savedAt>=10-1e-6&&row.savedAt<=row.elapsed,JSON.stringify(row));
+   await page.waitForFunction(a=>{const r=JSON.parse(window.__LifeSimWorldReadQA.rootBytes());return (a==='alex'?r:r.population.residentsById[a].actor).action?.id==='fridge';},a,{timeout:16000});
+   const end=await state();assert.equal(end.otherSim.action.id,'bed');assert.equal(end.otherSim.action.automatic,false);
+   assert.deepEqual(end.actionQueues.byResident[a],[]);assert.equal(end.socialGraph.nextSeq,queued.socialGraph.nextSeq);
+   assert.equal(await page.evaluate(()=>window.expiry.length),1);assert.deepEqual(row.errors,[]);row.status='PASS';flush();
+  }catch(e){row.error=String(e);flush();throw e;}finally{await ctx.close();}
+ }
  for(const [width,height,extra] of [[390,844,false],[320,568,true]]){
   const manualPause=!extra; // existing QA-only explicit pause, vs ordinary production reload
   const row={width,height,extra,manualPause,status:'OPEN',steps:[],errors:[]};report.cases.push(row);flush();
@@ -54,11 +143,16 @@ try{
   try{
    await ctx.addInitScript(({key,record,tour})=>{if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(record));localStorage.setItem(tour,'done');},{key:SAVE_KEY,record:seed,tour:UI_TOUR_STORAGE_KEY});
    const page=await ctx.newPage();page.on('pageerror',e=>row.errors.push(e.message));page.on('crash',()=>row.errors.push('renderer crash'));
-   const state=()=>page.evaluate(k=>JSON.parse(localStorage.getItem(k)),SAVE_KEY);
+   const state=()=>savedHousehold(page);
    const panel=page.locator('#conversation-panel'),list=page.locator('#conversation-lines');
-   const ready=async()=>{await page.locator('#loading').waitFor({state:'hidden',timeout:85000});await panel.waitFor({state:'visible',timeout:15000});assert.equal(await panel.getAttribute('aria-modal'),'true');};
+   const ready=async()=>{await page.locator('#loading').waitFor({state:'hidden',timeout:85000});await panel.waitFor({state:'visible',timeout:15000});
+    await page.waitForFunction(()=>{
+     const s=window.__LifeSimWorldReadQA?.status();
+     return s?.ready&&s.lease&&s.adopted&&!s.reloading&&!s.locked;
+    },null,{timeout:30000});
+    assert.equal(await panel.getAttribute('aria-modal'),'true');};
    const tap=async(name)=>{const b=panel.getByRole('button',{name,exact:true});await b.scrollIntoViewIfNeeded();await b.tap({timeout:15000});};
-   const url='http://127.0.0.1:8765/'+(manualPause?'?furniture=qa&garden-start-paused=1':'');
+   const url='http://127.0.0.1:8765/?world-read=qa'+(manualPause?'&furniture=qa&garden-start-paused=1':'');
    await page.goto(url,{waitUntil:'domcontentloaded'});await ready();
    const dims=await page.evaluate(()=>({w:document.documentElement.scrollWidth,h:document.documentElement.scrollHeight,vw:innerWidth,vh:innerHeight}));
    assert.ok(dims.w<=dims.vw+1&&dims.h<=dims.vh+1,JSON.stringify(dims));
@@ -76,9 +170,31 @@ try{
    assert.equal((await state()).paused,manualPause,'choice preserves actual manual pause mode');
    await page.reload({waitUntil:'domcontentloaded'});await ready();assert.equal(session(await state()).turns.length,37);
    assert.ok((await panel.textContent()).includes('Работа и карьера'));
-   await tap(extra?'Прервать без результата':'Завершить разговор');
+   // WebKit can deliver the synthetic click after touchend. Observe the
+   // production handler on the very button that received the tap. Take both
+   // committed bytes and the live decision before an unpaused tick can run.
+   const label=extra?'Прервать без результата':'Завершить разговор';
+   const finish=panel.getByRole('button',{name:label,exact:true});
+   await finish.scrollIntoViewIfNeeded();
+   await finish.evaluate((button,key)=>{
+    button.addEventListener('click',()=>{
+     const qa=window.__LifeSimWorldReadQA;
+     window.decisionReceipt={owner:qa.status(),live:qa.rootBytes(),source:localStorage.getItem(key),
+      outer:localStorage.getItem(key+'.population-v1'),notice:document.querySelector('#toast').textContent};
+    },{once:true});
+   },SAVE_KEY);
+   await finish.tap({timeout:15000});
+   await page.waitForFunction(()=>window.decisionReceipt!=null,null,{timeout:15000});
    await panel.waitFor({state:'hidden',timeout:10000});
-   const final=await state();
+   const receipt=await page.evaluate(()=>window.decisionReceipt);
+   const live=JSON.parse(receipt.live),final=decodeSavedHousehold(receipt.source,receipt.outer);
+   row.decision={owner:receipt.owner,notice:receipt.notice,bound:receipt.outer!=null,
+     liveSession:Boolean(session(live)),savedSession:Boolean(session(final)),at:live.minutes};
+   flush();
+   assert.equal(Boolean(session(live)),false,'actual decision applied');
+   assert.equal(live.socialGraph.nextSeq,before+(extra?0:1));
+   assert.equal(live.minutes,at);
+   assert.equal(Boolean(session(await state())),false,'current owner has no open conversation');
    assert.equal(Boolean(session(final)),false,'conversation is settled or cancelled');
    assert.equal(final.socialGraph.nextSeq,before+(extra?0:1),'exactly one finish receipt or zero on cancel');
    assert.equal(final.paused,manualPause,'finish/cancel preserves actual manual pause mode');
@@ -109,7 +225,7 @@ try{
   try{
    await ctx.addInitScript(({key,record,tour})=>{if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(record));localStorage.setItem(tour,'done');},{key:SAVE_KEY,record:seed,tour:UI_TOUR_STORAGE_KEY});
    const page=await ctx.newPage();page.on('pageerror',e=>row.errors.push(e.message));page.on('crash',()=>row.errors.push('renderer crash'));
-   const state=()=>page.evaluate(k=>JSON.parse(localStorage.getItem(k)),SAVE_KEY);
+   const state=()=>savedHousehold(page);
    const panel=page.locator('#social-menu-panel');
    const url='http://127.0.0.1:8765/?furniture=qa&garden-start-paused=1';
    const ready=async()=>page.locator('#loading').waitFor({state:'hidden',timeout:85000});
@@ -192,7 +308,7 @@ try{
   try{
    await ctx.addInitScript(({key,record,tour})=>{if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(record));localStorage.setItem(tour,'done');},{key:SAVE_KEY,record:seed,tour:UI_TOUR_STORAGE_KEY});
    const page=await ctx.newPage();page.on('pageerror',e=>row.errors.push(e.message));page.on('crash',()=>row.errors.push('renderer crash'));
-   const state=()=>page.evaluate(k=>JSON.parse(localStorage.getItem(k)),SAVE_KEY);
+   const state=()=>savedHousehold(page);
    const phone=page.locator('#career-phone-panel'),tap=async(el)=>{await el.scrollIntoViewIfNeeded();await el.tap({timeout:15000});};
    const open=async(id)=>{await tap(page.locator('#pick-'+id));await tap(page.locator('#career-phone-toggle'));await phone.waitFor({state:'visible'});await tap(phone.locator('[data-phone-app="family"]'));assert.equal(await phone.getAttribute('aria-label'),'Смартфон: семейные планы');};
    const ready=async()=>page.locator('#loading').waitFor({state:'hidden',timeout:85000});

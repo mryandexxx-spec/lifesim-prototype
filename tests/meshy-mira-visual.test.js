@@ -596,3 +596,14 @@ test('PlayCanvas 2.24.1: immediate sampled clip replaces an interrupted blend wi
     assert.deepEqual(evaluator.clips.map(c=>c.name),['Idle']);
   }
 });
+
+test('Mira uses her own walk duration and releases the distance clock at the end of travel',()=>{
+  const f=fixture({walkDuration:.966}),visual=createMiraMeshyVisual(f);
+  for(const paused of [false,true,false]){
+    visual.update({preferred:true,walking:true,paused,dryWalk:{cycle:.625,elapsed:paused?0:.016}});
+    assert.equal(f.model.anim.baseLayer.activeStateCurrentTime,.625*.966);
+    assert.equal(f.model.anim.speed,0);
+  }
+  visual.update({preferred:true,walking:false});
+  assert.equal(f.model.anim.speed,1);
+});

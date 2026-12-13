@@ -1,3 +1,5 @@
+import {rimYaw,slotFootprint} from './pool-activities.js';
+import {claimedWater,chooseRun,clearRun,vertex} from './pool-course.js';
 import {activeResidentActor,activeResidentEntries} from './resident-registry.js';
 /** LOT-D2a: pure, bounded aquatic navigation and admission planning.
  * Land A* is intentionally never reused *inside* water. No PlayCanvas,
@@ -71,7 +73,7 @@ export function findPoolWaterPath(world,poolId,startCell,goalCell,{blockedCells=
  * supplied geometry. 0.5m cell centres provide 0.25m wall clearance for
  * the streamlined swimming body, independent of dry ACTOR_RADIUS=.26.
  */
-export function poolSwimSlots(world,poolId,{reservedCells=[]}={}){
+export function poolSwimSlots(world,poolId,{reservedCells=[],all=false}={}){
   const pool=poolOf(world,poolId);
   if(!pool)return [];
   const wet=new Set(pool.cells),reserved=excluded(reservedCells),candidates=[];
@@ -90,6 +92,7 @@ export function poolSwimSlots(world,poolId,{reservedCells=[]}={}){
   }
   // Non-overlapping footprints: reserve whole corridors, not just a point.
   candidates.sort((a,b)=>a.cells[0]-b.cells[0]||a.anchorCell-b.anchorCell);
+  if(all)return candidates;
   const used=new Set(),slots=[];
   for(const slot of candidates){
     if(slot.cells.some(c=>used.has(c)))continue;
@@ -179,12 +182,12 @@ export function planPoolExit(world,poolId,fromCell,{blockedFixtureIds=[],
  * verified nearest dry fallback for a controlled rescue in D2b.
  * This function never changes actor position or any save by itself.
  */
-export function planPoolRecovery(world,poolId,fromCell,{dryAvailable=()=>true}={}){
+export function planPoolRecovery(world,poolId,fromCell,{dryAvailable=()=>true,blockedCells=[]}={}){
   const pool=poolOf(world,poolId);
   if(!pool||!validCell(fromCell)||!pool.cells.includes(fromCell))return null;
   let best=null,shortest=Infinity;
   for(const {cell,side} of poolBoundaryEdges(pool.cells)){
-    const route=findPoolWaterPath(world,poolId,fromCell,cell);
+    const route=findPoolWaterPath(world,poolId,fromCell,cell,{blockedCells});
     if(!route)continue;
     const vec=SIDES[side],center=pointOf(cell);
     const dryApproach={x:center.x+vec[0]*.54,z:center.z+vec[1]*.54};
@@ -195,6 +198,8 @@ export function planPoolRecovery(world,poolId,fromCell,{dryAvailable=()=>true}={
     }
   }
   if(best)return best;
+  // A transient lease must never turn a valid assisted route into rescue.
+  if(blockedCells.length&&planPoolRecovery(world,poolId,fromCell)?.waterPath.length)return null;
   const fallback=nearestWalkable(pointOf(fromCell),world);
   return fallback&&isWalkable(fallback.x,fallback.z,world)&&dryAvailable(fallback)
     ?{kind:'emergency-rescue',waterPath:[],dryApproach:fallback}:null;
@@ -205,10 +210,10 @@ export function planPoolRecovery(world,poolId,fromCell,{dryAvailable=()=>true}={
  */
 export function poolHouseholdActors(root){return activeResidentEntries(root).filter(([,actor])=>actor.position);}
 export function poolResident(root,id){const actor=activeResidentActor(root,id);return actor?.position?actor:undefined;}
-export function planPoolAdmission(root,residentId,poolId,{jump=false,fixtureId=null}={}){
+export function planPoolAdmission(root,residentId,poolId,{jump=false,fixtureId=null,mode=null,targetId=null,preview=false,handoff=false}={}){
   if(!root?.world)return null;
   const actor=poolResident(root,residentId);
-  if(!actor?.position||actor.action)return null;
+  if(!actor?.position||actor.action&&!preview&&!handoff)return null;
   const others=poolHouseholdActors(root).filter(([id])=>id!==residentId).map(([,a])=>a);
   const blockedFixtureIds=[],reservedCells=[];
   for(const other of others){
@@ -216,15 +221,17 @@ export function planPoolAdmission(root,residentId,poolId,{jump=false,fixtureId=n
     if(action?.id!=='swim'||action.poolId!==poolId)continue;
     if(['entering','exiting'].includes(action.stage)&&action.fixtureId)
       blockedFixtureIds.push(action.fixtureId);
-    if(Array.isArray(action.slotCells))reservedCells.push(...action.slotCells);
+    if(Array.isArray(action.slotCells))reservedCells.push(...slotFootprint(action.slotCells,action.poolMode),...claimedWater(action));
   }
   // No second actor may overtake an older HEAD command for the same pool.
   const own=root.actionQueues?.byResident?.[residentId]?.[0];
-  if(own?.type==='pool'&&own.poolId===poolId&&poolHouseholdActors(root).some(([id])=>{
+  if(!preview&&own?.type==='pool'&&own.poolId===poolId&&poolHouseholdActors(root).some(([id])=>{
     if(id===residentId)return false;
     const earlier=root.actionQueues?.byResident?.[id]?.[0];
     return earlier?.type==='pool'&&earlier.poolId===poolId&&Number.isSafeInteger(earlier.seq)&&earlier.seq<own.seq;
   }))return null;
+  if(mode)return planActivity(root.world,poolId,actor.position,mode,reservedCells,blockedFixtureIds,
+    targetId?poolResident(root,targetId)?.position:null,handoff?actor.action.slotAnchor:null);
   return planPoolEntry(root.world,actor.position,poolId,{jump,fixtureId,
     blockedFixtureIds,reservedCells});
 }
@@ -249,3 +256,69 @@ export function poolLaneCircuit(cells){
 }
 
 export const poolEntryMinutes=kind=>kind==='board'?4.5:kind==='steps'?3:2;
+
+// A stationary swimmer cannot occupy a ladder, steps or a board landing.
+// Keep the full head/foot margin even while the resident is walking there.
+function activityObstacles(world,pool){
+ const avoid=new Set();
+ for(const f of outdoorsOf(world).poolFixtures||[]){
+  if(f.poolId!==pool.poolId)continue;
+  avoid.add(f.edgeCell);
+  if(f.kind==='board'){
+   const [x,z]=SIDES[f.side];
+   for(let i=0;i<4;i++)for(let j=-1;j<=2;j++)
+    avoid.add(f.edgeCell-i*(x+z*POOL_GRID_WIDTH)+j*(z-x*POOL_GRID_WIDTH));
+  }
+ }
+ return avoid;
+}
+export function activitySlotAllowed(world,pool,cells,anchor,mode,blocked=new Set()){
+ const wet=new Set(pool.cells),avoid=activityObstacles(world,pool),axis=cells[2]===cells[0]+2?1:POOL_GRID_WIDTH;
+ if(anchor!==cells[0]+axis+(1+POOL_GRID_WIDTH))return false;
+ if(mode==='rest'&&rimYaw(wet,anchor)===null)return false;
+ return slotFootprint(cells,mode).every(c=>wet.has(c)&&!blocked.has(c)&&(mode==='train'||!avoid.has(c)));
+}
+const gap=(a,b)=>Math.hypot(vertex(a).x-vertex(b).x,vertex(a).z-vertex(b).z);
+function planActivity(world,poolId,from,mode,reserved,locked,partner,fixed){
+ const pool=poolOf(world,poolId);
+ if(!pool||mode==='chat'&&!partner)return null;
+ const access=poolAccessPoints(world,poolId,{from,blockedFixtureIds:locked});
+ if(!access.length)return null;
+ const wet=new Set(pool.cells),blocked=new Set(reserved);
+ if(mode!=='train')for(const c of activityObstacles(world,pool))blocked.add(c);
+ const slots=poolSwimSlots(world,poolId,{reservedCells:[...blocked],all:true}).filter(s=>
+  (mode!=='rest'||rimYaw(wet,s.anchorCell)!==null)&&
+  slotFootprint(s.cells,mode).every(c=>!blocked.has(c)&&wet.has(c)));
+ const pairs=new Map();
+ if(partner)for(const slot of slots){
+  if(!pairs.has(slot.anchorCell))pairs.set(slot.anchorCell,[]);
+  pairs.get(slot.anchorCell).push(slot);
+ }
+ const W=POOL_GRID_WIDTH,offsets=[2,-2,2*W,-2*W,2*W-1,2*W+1,-2*W-1,-2*W+1,W+2,W-2,-W+2,-W-2];
+ for(const entry of access){
+  if(reserved.includes(entry.waterCell))continue;
+  const peerRoute=partner&&findPath(partner,entry.dryApproach,world);
+  if(partner&&!peerRoute)continue;
+  const make=(slot,path,landPath)=>({poolId,fixtureId:entry.fixtureId,kind:entry.kind,
+   dryApproach:entry.dryApproach,landPath,wetPath:path,slot,revision:outdoorsOf(world).revision??0});
+  const route=(slot,other)=>findPoolWaterPath(world,poolId,entry.waterCell,slot.anchorCell,
+   {blockedCells:other?[...reserved,...other.cells]:reserved});
+  slots.sort((a,b)=>gap(a.anchorCell,entry.waterCell)-gap(b.anchorCell,entry.waterCell));
+  for(const s of slots){
+   const a=s.anchorCell;
+   if(fixed!=null&&a!==fixed)continue;
+   if(mode==='train'&&!chooseRun(pool,a,null,0,blocked,3))continue;
+   if(!partner){
+    const path=route(s);
+    if(path)return make(s,path,entry.landPath);
+    continue;
+   }
+   for(const offset of offsets)for(const t of pairs.get(a+offset)||[]){
+    if(t.cells.some(k=>s.cells.includes(k))||gap(a,t.anchorCell)>1.4||!clearRun(pool,a,t.anchorCell,blocked))continue;
+    const one=route(s,t),two=one&&route(t,s);
+    if(two)return {...make(s,one,entry.landPath),peer:make(t,two,peerRoute)};
+   }
+  }
+ }
+ return null;
+}
