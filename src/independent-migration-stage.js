@@ -10,7 +10,7 @@ import {projectEconomyIntent,adoptEconomyIntent} from './city/economy-owner.js';
 import {inspectV1Save} from './qsk-09-save-safety.js';
 import {loadHousehold,newHousehold,setHouseholdAutonomy,advanceHouseholdRuntime} from './household.js';
 import {detachLoadedV1Household,reassembleLoadedV1Household,createIndependentSoloHousehold,createDetachedHouseholdIndex,savedResidentActor,snapshotIndependentHousehold,isIndependentIntegratedHousehold} from './resident-registry.js';
-import {residentIdsForSimulation,cancelAdditionalResidentAction,extraRouteTravelBudget,residentCollisionFree,residentSegmentClear,enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions,ordinaryPersonalStopAllowed,ordinaryPersonalStopRelease,applyOrdinaryPersonalStop,playerPoolStopAllowed,applyPlayerPoolStop,dispatchAdditionalResidentQueues,tickAdditionalResidents,tickDetachedCompactCareAtClock,tickDetachedCompactOrdinarySocialAtClock,tickDetachedCompactOrdinarySocialDayRolloverAtClock,tickDetachedCompactCareerAtClock,tickDetachedCompactCareerDayRolloverAtClock,tickDetachedCompactCareDayRolloverAtClock,tickIndependentSoloHousehold} from './resident-activity-runtime.js';
+import {residentIdsForSimulation,cancelAdditionalResidentAction,extraRouteTravelBudget,residentCollisionFree,residentSegmentClear,enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions,ordinaryPersonalStopAllowed,ordinaryPersonalStopRelease,applyOrdinaryPersonalStop,playerPoolStopAllowed,applyPlayerPoolStop,dispatchAdditionalResidentQueues,tickAdditionalResidents,checkCompactOwnerPhase,tickDetachedCompactCareAtClock,tickDetachedCompactOrdinarySocialAtClock,tickDetachedCompactOrdinarySocialDayRolloverAtClock,tickDetachedCompactCareerAtClock,tickDetachedCompactCareerDayRolloverAtClock,tickDetachedCompactCareDayRolloverAtClock,tickIndependentSoloHousehold} from './resident-activity-runtime.js';
 import {sanitizeQueueCommand,retryBlockedAction,newActionQueues,restoreActionQueues,prepareQueueEdit,blockedActions,upgradeActionQueuesForTravel,restoreTravelActionQueues,enqueueAction} from './action-queue.js';
 import {spatialContext,residentAtHome} from './city/spatial-context.js';
 import {enqueueNativeTravel,cancelNativeTravel,parkAwayHomeHead,applyNativeTravelHandoff} from './city/spatial-runtime.js';
@@ -1037,10 +1037,11 @@ export function takeVerifiedCompactCareOutput(result,raw,{topology,address}={}){
   !equal(topology.mapping,meta.mapping)||!equal(address,meta.address))return null;
  return meta.proof;
 }
-function stepCompactCareRoot(root,geometry,before,{topology,address,after,sportsWorld},retainProof=false,referenceRoot=null){
- const s=before.shared,id=before.selectedId,events=[];
+function stepCompactCareRoot(root,geometry,before,{topology,address,after,sportsWorld},retainProof=false,referenceRoot=null,trace=null){
+ const s=before.shared,id=before.selectedId,events=trace?.events??[];
  if(referenceRoot===null)tickDetachedCompactCareAtClock(root,geometry,after,sportsWorld,events);
  else tickDetachedCompactCareDayRolloverAtClock(root,geometry,after,sportsWorld,events);
+ if(trace)trace.completed=true;
  const layout=snapshotIndependentHousehold(root);
  if(referenceRoot!==null){
   // The fresh independent native root runs its own clock and league driver.
@@ -2387,11 +2388,16 @@ export function advanceCompactCareerOwnerDayRolloverAtCityClock(raw,options={}){
 function advanceCompactCareerOwnerAtCityClockImpl(raw,{topology,address,after,sportsWorld},rollover){
  try{
   const read=readCompactOwnerCheckpoint(raw,{topology,address});assert(read.ok,read.reason||'checkpoint-compact-career-input');
+  return stepCompactCareerRoot(read,{topology,address,after,sportsWorld},rollover);
+ }catch(e){return fail(/^(checkpoint-|city3-)/.test(e?.message??'')?e.message:'checkpoint-compact-career-unqualified');}
+}
+function stepCompactCareerRoot(read,{topology,address,after,sportsWorld},rollover,trace=null){
   const {root,geometry}=read,before=read.proof.layout,id=before.selectedId;
   assert(Object.keys(before.people).length===1&&before.linksByResident[id]?.dwellingId===address.dwellingId&&compactQueuesEmpty(before.shared.actionQueues),
    'checkpoint-compact-career-scope');
-  const cursor=captureNativeFinanceCursor(root),events=[];
+  const cursor=captureNativeFinanceCursor(root),events=trace?.events??[];
   (rollover?tickDetachedCompactCareerDayRolloverAtClock:tickDetachedCompactCareerAtClock)(root,geometry,after,sportsWorld,events);
+  if(trace)trace.completed=true;
   scopeNativeFinanceSince(root,cursor,{cityId:topology.catalog.cityId,...address});
   const layout=snapshotIndependentHousehold(root),bytes=JSON.stringify({kind:CHECKPOINT_KIND,schema:1,layout});
   const checked=validateCompactOwnerCheckpointBytes(bytes,{topology,address});assert(checked.ok,checked.reason||'checkpoint-compact-career-output');
@@ -2403,5 +2409,55 @@ function advanceCompactCareerOwnerAtCityClockImpl(raw,{topology,address,after,sp
   nativeEqual(before.people[id].identity,layout.people[id].identity,'compact-career-identity');
   nativeEqual(before.people[id].visual,layout.people[id].visual,'compact-career-visual');
   return freezeCheckpointLayout({ok:true,layout:checked.layout,eventCount:events.length});
- }catch(e){return fail(/^(checkpoint-|city3-)/.test(e?.message??'')?e.message:'checkpoint-compact-career-unqualified');}
+}
+
+// The mixed route is deliberately narrower than transport. In particular,
+// a readable manual FIFO is not permission to run a single-care phase.
+function mixedOwnerDomain(read,address,after){
+ const l=read.proof.layout,s=l.shared,ids=Object.keys(l.people),id=l.selectedId;
+ assert(!s.familyPlans?.plans?.length&&!s.familyPlans?.mealTracks?.length&&!Object.keys(s.world.outdoors.gardens??{}).length&&
+  !Object.keys(s.travelGroups?.byId??{}).length&&!s.phoneCalls?.active&&!s.sportsSharedWatch?.active&&
+  s.homeMarket?.orders?.length===0&&s.kitchen?.deliveries?.length===0&&s.kitchen?.pantryDeliveries?.length===0&&
+  ids.every(person=>l.people[person].actor.autonomy?.enabled===false&&
+   l.linksByResident[person]?.dwellingId===address.dwellingId),'checkpoint-mixed-membership');
+ let domain;
+ if(compactOrdinarySocialScope(l))domain='social';
+ else{
+  assert(ids.length===1&&ids[0]===id&&compactQueuesEmpty(s.actionQueues),'checkpoint-mixed-scope');
+  if(s.careerSystem?.byResident?.[id])domain='career';
+  else{requireCompactCareStepScope(l,address,after);domain='care';}
+ }
+ checkCompactOwnerPhase(read.root,read.geometry,after,domain);
+ return domain;
+}
+export function qualifyCompactMixedOwner(raw,{topology,address,after}={}){
+ try{
+  const read=readCompactOwnerCheckpoint(raw,{topology,address});
+  if(!read.ok)return read;
+  return Object.freeze({ok:true,domain:mixedOwnerDomain(read,address,after)});
+ }catch(e){return fail(/^(checkpoint-|city3-)/.test(e?.message??'')?e.message:'checkpoint-mixed-scope');}
+}
+// Keep roles derived from the native input. No caller-supplied policy,
+// executable root, session token or supplied owner output.
+export function advanceCompactMixedOwner(raw,{topology,address,after,sportsWorld}={}){
+ const trace={events:[],completed:false},context={topology,address,after,sportsWorld};
+ let read=null;
+ try{
+  read=readCompactOwnerCheckpoint(raw,{topology,address});
+  if(!read.ok)return read;
+  const domain=mixedOwnerDomain(read,address,after);
+  if(domain==='social'){
+   const result=advanceCompactOrdinarySocialAtCityClock(raw,context);
+   return Object.freeze({...result,domain});
+  }
+  const result=domain==='career'?stepCompactCareerRoot(read,context,false,trace):
+   stepCompactCareRoot(read.root,read.geometry,read.proof.layout,context,false,null,trace);
+  return freezeCheckpointLayout({...result,domain,events:copy(trace.events)});
+ }catch(e){
+  let observed=null;
+  try{if(read?.ok)observed=snapshotIndependentHousehold(read.root);}catch{}
+  return freezeCheckpointLayout({ok:false,reason:/^(checkpoint-|city3-)/.test(e?.message??'')?e.message:'checkpoint-mixed-unqualified',
+   prior:read?.proof?.layout??null,observed,nativeReason:e?.message??null,events:copy(trace.events),
+   eventsCompleteness:trace.completed?'native-phase-returned':'native-phase-not-confirmed'});
+ }
 }

@@ -13,7 +13,7 @@ import {indexPopulationIdentities} from '../population-directory.js';
 import {MAX_PEOPLE,MAX_PAIRS} from '../social-graph.js';
 import {archivedResidentIds,deletedResidentIds} from '../resident-history-ids.js';
 import {assertNativeSocialOriginFloor} from './social-lineage.js';
-import {applyCompactOrdinarySocialCommand,prepareCompactDraftJoinLayout,prepareCompactDraftResidenceLayout,qualifyCompactLocalAction,restoreIndependentCheckpointBytes,advanceCompactOrdinarySocialAtCityClock,advanceCompactOrdinarySocialDayRolloverAtCityClock,advanceCompactCareOwnerAtCityClock,advanceCompactCareerOwnerAtCityClock,advanceCompactCareerOwnerDayRolloverAtCityClock,advanceCompactCareOwnerDayRolloverAtCityClock,beginDetachedCompactCareWorkset} from '../independent-migration-stage.js';
+import {qualifyCompactMixedOwner,advanceCompactMixedOwner,applyCompactOrdinarySocialCommand,prepareCompactDraftJoinLayout,prepareCompactDraftResidenceLayout,qualifyCompactLocalAction,restoreIndependentCheckpointBytes,advanceCompactOrdinarySocialAtCityClock,advanceCompactOrdinarySocialDayRolloverAtCityClock,advanceCompactCareOwnerAtCityClock,advanceCompactCareerOwnerAtCityClock,advanceCompactCareerOwnerDayRolloverAtCityClock,advanceCompactCareOwnerDayRolloverAtCityClock,beginDetachedCompactCareWorkset} from '../independent-migration-stage.js';
 import {compactOrdinarySocialScope} from './ordinary-social-scope.js';
 import {assertCanonicalSocialGraph} from './social-graph-inverse.js';
 import {advanceHouseholdRuntime} from '../household.js';
@@ -406,13 +406,14 @@ function socialAllocationInterval(before,after,seed){
  }
  return {start:seed,end:after.nextSeq,retainedNewSequences:allocated.sort((a,b)=>a-b)};
 }
-function ordinarySocialOwners(sourceBytes,previousStateBytes,topology,catalog){
+function ordinarySocialOwners(sourceBytes,previousStateBytes,topology,catalog,mixed=false){
   need(catalog===topology?.catalog,'city3-social-step-catalog');
   const parsed=selected(sourceBytes,topology),previous=checkState(decode(previousStateBytes),parsed,catalog,topology);
   oneOriginSocialPredecessor(previous,parsed);
   const old=previous.state,hid=old.control.householdId,others=sorted(Object.keys(old.households).filter(id=>id!==hid));
   const layout=previous.layouts[hid];
-  need(others.length===2&&controlledOrdinarySocialHost(layout,topology.mapping.lotId)&&others.every(id=>compactOrdinarySocialScope(previous.layouts[id])),
+  need(controlledOrdinarySocialHost(layout,topology.mapping.lotId)&&
+   (mixed||others.length===2&&others.every(id=>compactOrdinarySocialScope(previous.layouts[id]))),
    'city3-social-step-scope');
   return {parsed,previous,old,hid,others,layout};
 }
@@ -456,11 +457,33 @@ export function projectCity3OrdinarySocialStep(sourceBytes,previousStateBytes,to
 export function projectCity3OrdinarySocialDayRollover(sourceBytes,previousStateBytes,topology,catalog=topology?.catalog){
  return projectSocialPhase(sourceBytes,previousStateBytes,topology,catalog,true);
 }
-function projectSocialPhase(sourceBytes,previousStateBytes,topology,catalog,rollover){
+// Detached same-day dispatch. Preserve the narrower ordinary and career
+// contracts and select all roles from this exact checked predecessor.
+export function projectCity3MixedStep(sourceBytes,previousStateBytes,topology,catalog=topology?.catalog){
+ return projectSocialPhase(sourceBytes,previousStateBytes,topology,catalog,false,true);
+}
+function mixedDomains(previous,topology,others,after){
+ const old=previous.state,origin=old.control.householdId,domains=new Map();
+ need(!old.clock.paused&&others.length>=2&&after<=10000000&&
+  Math.floor(old.clock.minutes/1440)===Math.floor(after/1440),'city3-mixed-step-scope');
+ for(const id of [origin,...others]){
+  const address=addressOf(old,id),made=ok(captureCity3CareerPolicy(previous,{householdId:id,...address}));
+  const policy=ok(readCity3CareerPolicy(previous,made.policy)).summary;
+  need(policy.disposition===(id===origin?'ordinary':'protected')&&policy.after===after,'city3-mixed-policy');
+  if(id===origin)continue;
+  const layout=previous.layouts[id],raw=JSON.stringify({kind:'mob-independent-checkpoint',schema:1,layout});
+  const proof=ok(qualifyCompactMixedOwner(raw,{topology,address,after}));
+  domains.set(id,proof.domain);
+ }
+ need(new Set(domains.values()).size>=2,'city3-mixed-step-scope');
+ return domains;
+}
+function projectSocialPhase(sourceBytes,previousStateBytes,topology,catalog,rollover,mixed=false){
  let phase=null;
  const result=guarded(()=>{
-  const {parsed,previous,old,hid,others,layout}=ordinarySocialOwners(sourceBytes,previousStateBytes,topology,catalog);
+  const {parsed,previous,old,hid,others,layout}=ordinarySocialOwners(sourceBytes,previousStateBytes,topology,catalog,mixed);
   const after=old.clock.minutes+.3;
+  const domains=mixed?mixedDomains(previous,topology,others,after):null;
   if(old.clock.paused)return freeze({ok:true,state:previous.state,bytes:previousStateBytes,layouts:previous.layouts,
    eventsByOwner:Object.fromEntries([hid,...others].map(id=>[id,[]])),
    summary:{qualificationOnly:true,steps:0,minutes:0,ownerOrder:[hid,...others],allocationIntervals:{}}});
@@ -479,6 +502,7 @@ function projectSocialPhase(sourceBytes,previousStateBytes,topology,catalog,roll
   }
   const controlled=snapshotIndependentHousehold(root),layouts={[hid]:controlled},counts={[hid]:events.length},outputs={[hid]:copy(events)};
   phase.observed=controlled;phase.events=copy(events);
+  if(mixed)phase.eventsCompleteness='native-phase-returned';
   same(controlled.clock,{...old.clock,minutes:after},'city3-social-clock');
   same(controlled.shared.socialGraph,seeded.shared.socialGraph,'city3-social-controlled-graph');
   for(const key of ['calendar','artMarket'])same(controlled.shared[key],layout.shared[key],'city3-social-controlled-global');
@@ -486,12 +510,18 @@ function projectSocialPhase(sourceBytes,previousStateBytes,topology,catalog,roll
   next=controlled.shared.socialGraph.nextSeq;
   for(const id of others){
    const local=previous.layouts[id],input=copy(local);input.shared.socialGraph.nextSeq=next;
-   const advance=rollover?advanceCompactOrdinarySocialDayRolloverAtCityClock:advanceCompactOrdinarySocialAtCityClock;
+   if(mixed)phase={householdId:id,prior:input,observed:null,events:[],eventsCompleteness:'native-phase-not-confirmed',
+    completed:{layouts,eventsByOwner:outputs}};
+   const advance=mixed?advanceCompactMixedOwner:rollover?advanceCompactOrdinarySocialDayRolloverAtCityClock:advanceCompactOrdinarySocialAtCityClock;
    const stepped=advance(JSON.stringify({kind:'mob-independent-checkpoint',schema:1,layout:input}),
     {topology,address:addressOf(old,id),after,sportsWorld:controlled.shared.sportsWorld});
-   phase={householdId:id,prior:input,observed:stepped.layout??stepped.observed??null,events:stepped.events??[],
+   phase={...(mixed?{completed:phase.completed}:{}),householdId:id,prior:input,observed:stepped.layout??stepped.observed??null,events:stepped.events??[],
     eventsCompleteness:stepped.ok?'native-phase-returned':stepped.eventsCompleteness??'native-phase-not-confirmed'};
    if(!stepped.ok)return freeze({ok:false,reason:stepped.reason,nativeFailure:stepped,phase});
+   if(mixed){
+    need(stepped.domain===domains.get(id)&&stepped.events.length===stepped.eventCount,'city3-mixed-phase');
+    if(stepped.domain!=='social')same(stepped.layout.shared.socialGraph,input.shared.socialGraph,'city3-mixed-graph');
+   }
    same(stepped.layout.clock,controlled.clock,'city3-social-clock');
    intervals[id]=socialAllocationInterval(local.shared.socialGraph,stepped.layout.shared.socialGraph,next);
    next=stepped.layout.shared.socialGraph.nextSeq;layouts[id]=stepped.layout;counts[id]=stepped.eventCount;outputs[id]=copy(stepped.events);
@@ -501,7 +531,8 @@ function projectSocialPhase(sourceBytes,previousStateBytes,topology,catalog,roll
   same(made.layouts,layouts,'city3-social-native-output-inverse');
   need(made.state.systems.socialGraph.nextSeq===next,'city3-social-canonical-counter');
   return freeze({ok:true,state:made.state,bytes:JSON.stringify(made.state),layouts:made.layouts,eventsByOwner:outputs,
-   summary:{qualificationOnly:true,steps:1,minutes:.3,ownerOrder:[hid,...others],eventCounts:counts,allocationIntervals:intervals}});
+   summary:{qualificationOnly:true,steps:1,minutes:.3,ownerOrder:[hid,...others],eventCounts:counts,allocationIntervals:intervals,
+    ...(mixed?{domains:Object.fromEntries(domains)}:{})}});
  });
  return result.ok?result:freeze({...result,...(phase?{phase}:{} )});
 }

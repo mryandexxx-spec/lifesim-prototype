@@ -10,7 +10,7 @@ import {earlierReadyInvitation,stepPartnerWaits,independentSocialEnabled,indepen
 import {residentMealSequence} from './household.js';
 import {bindIndependentCareerScope,independentCareerScopeMatches} from './career-state.js';
 import {restoreRecruitmentSystem} from './career-recruitment.js';
-import {residentUnavailableForHome} from './career-work.js';
+import {residentUnavailableForHome,protectedCareerStepAllowed} from './career-work.js';
 import {applyWorkMoodContext} from './career-worklife.js';
 import {beginHouseholdCareerTime,beginProtectedHouseholdCareerTime,beginHouseholdStockTime,settleHouseholdStockTime,settleHouseholdGardenTime,settleHouseholdSportsTime,settleHouseholdBillTime} from './household-clock.js';
 import {snapshotIndependentHousehold,savedResidentActor,activeResidenceIds,activeAdditionalIds,isIndependentSoloHousehold,isIndependentIntegratedHousehold,markIndependentIntegratedHousehold} from './resident-registry.js';
@@ -1760,7 +1760,7 @@ export function tickDetachedCompactCareAtClock(root,geometry,after,sportsWorld,e
 export function tickDetachedCompactCareDayRolloverAtClock(root,geometry,after,sportsWorld,eventSink){
  return tickDetachedCompactCareAtClockImpl(root,geometry,after,sportsWorld,eventSink,true);
 }
-function tickDetachedCompactCareAtClockImpl(root,geometry,after,sportsWorld,eventSink,rollover){
+function requireCarePhase(root,geometry,after,sportsWorld,eventSink,rollover){
  const ids=nativeSoloIds(root),q=root.actionQueues,id=ids[0],actor=savedAdditionalActor(root,id);
  if(!isIndependentIntegratedHousehold(root)||spatialContext(root)||!compactNativeLotView(geometry,root.world)||
     ids.length!==1||!actor||root.paused||root.autonomy.enabled||
@@ -1773,6 +1773,9 @@ function tickDetachedCompactCareAtClockImpl(root,geometry,after,sportsWorld,even
     !Array.isArray(root.kitchen?.deliveries)||root.kitchen.deliveries.length||
     !Array.isArray(root.kitchen?.pantryDeliveries)||root.kitchen.pantryDeliveries.length||
     !sportsWorld||!Array.isArray(eventSink))throw Error('city3-compact-step-scope');
+}
+function tickDetachedCompactCareAtClockImpl(root,geometry,after,sportsWorld,eventSink,rollover){
+ requireCarePhase(root,geometry,after,sportsWorld,eventSink,rollover);
  return runDetachedCompactPhases(root,after,sportsWorld,eventSink,false);
 }
 /** Separate ordinary two-adult phase; the existing single-care/career
@@ -1784,12 +1787,15 @@ export function tickDetachedCompactOrdinarySocialAtClock(root,geometry,after,spo
 export function tickDetachedCompactOrdinarySocialDayRolloverAtClock(root,geometry,after,sportsWorld,eventSink){
  return tickCompactSocial(root,geometry,after,sportsWorld,eventSink,true);
 }
-function tickCompactSocial(root,geometry,after,sportsWorld,eventSink,rollover){
+function requireSocialPhase(root,geometry,after,sportsWorld,eventSink,rollover){
  if(!isIndependentIntegratedHousehold(root)||spatialContext(root)||!compactNativeLotView(geometry,root.world)||
   root.paused||root.autonomy.enabled||after!==root.minutes+.3||
   gameDayIndex(root.minutes)+(rollover?1:0)!==gameDayIndex(after)||!sportsWorld||!Array.isArray(eventSink)||
   Object.keys(root.world.outdoors?.gardens??{}).length!==0||
   !compactOrdinarySocialScope(snapshotIndependentHousehold(root)))throw Error('city3-compact-social-step-scope');
+}
+function tickCompactSocial(root,geometry,after,sportsWorld,eventSink,rollover){
+ requireSocialPhase(root,geometry,after,sportsWorld,eventSink,rollover);
  return runDetachedCompactPhases(root,after,sportsWorld,eventSink,false);
 }
 /** Closed career-only phase. The City3 caller binds its actual owner;
@@ -1800,7 +1806,7 @@ export function tickDetachedCompactCareerAtClock(root,geometry,after,sportsWorld
 export function tickDetachedCompactCareerDayRolloverAtClock(root,geometry,after,sportsWorld,eventSink){
  return tickDetachedCompactCareerAtClockImpl(root,geometry,after,sportsWorld,eventSink,true);
 }
-function tickDetachedCompactCareerAtClockImpl(root,geometry,after,sportsWorld,eventSink,rollover){
+function requireCareerPhase(root,geometry,after,sportsWorld,eventSink,rollover){
  const ids=nativeSoloIds(root),id=ids[0],actor=savedAdditionalActor(root,id),q=root.actionQueues;
  if(!isIndependentIntegratedHousehold(root)||spatialContext(root)||!compactNativeLotView(geometry,root.world)||
   ids.length!==1||!actor||actor.action||actor.activitySession||root.paused||root.autonomy.enabled||
@@ -1810,7 +1816,22 @@ function tickDetachedCompactCareerAtClockImpl(root,geometry,after,sportsWorld,ev
   root.familyPlans?.mealTracks?.length||q?.byResident?.[id]?.length||q?.blockedByResident?.[id]?.length||
   root.homeMarket?.orders?.length!==0||root.kitchen?.deliveries?.length!==0||root.kitchen?.pantryDeliveries?.length!==0||
   !sportsWorld||!Array.isArray(eventSink))throw Error('city3-compact-career-scope');
+}
+function tickDetachedCompactCareerAtClockImpl(root,geometry,after,sportsWorld,eventSink,rollover){
+ requireCareerPhase(root,geometry,after,sportsWorld,eventSink,rollover);
  return runDetachedCompactPhases(root,after,sportsWorld,eventSink,true);
+}
+// Read-only scope check on a strictly restored compact root. It does not
+// reserve a queue, start the phase generator or consume the league.
+export function checkCompactOwnerPhase(root,geometry,after,domain){
+ if(dialogueNeedsDecision(root)||!independentCareerScopeMatches(root)||after>10000000)
+  throw Error('city3-compact-phase-ineligible');
+ const args=[root,geometry,after,root.sportsWorld,[],false];
+ if(domain==='care')requireCarePhase(...args);
+ else if(domain==='social')requireSocialPhase(...args);
+ else if(domain==='career'&&protectedCareerStepAllowed(root,root.minutes,after))requireCareerPhase(...args);
+ else throw Error('city3-compact-phase-ineligible');
+ return true;
 }
 function runDetachedCompactPhases(root,after,sportsWorld,eventSink,protectCareer){
  const phases=independentHouseholdPhases(root,.3,eventSink,undefined,protectCareer);
